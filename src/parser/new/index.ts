@@ -116,7 +116,7 @@ export function exportToAirDML(diagram: Diagram): string {
   airDml += `Project ${escapeIdentifier(projectName)} {\n`;
   airDml += `  database_type: '${diagram.database || 'PostgreSQL'}'\n`;
   if (diagram.note) {
-    airDml += `  Note: "${escapeString(diagram.note)}"\n`;
+    airDml += formatBlockNote('  ', diagram.note);
   }
   airDml += `}\n\n`;
 
@@ -181,7 +181,7 @@ export function exportToAirDML(diagram: Diagram): string {
     });
 
     if (table.note) {
-      airDml += `\n  Note: "${escapeString(table.note)}"\n`;
+      airDml += '\n' + formatBlockNote('  ', table.note);
     }
 
     airDml += `}\n\n`;
@@ -289,7 +289,7 @@ export function exportToAirDML(diagram: Diagram): string {
 
         // Export Note
         if (area.note) {
-          airDml += `\n  Note: "${escapeString(area.note)}"\n`;
+          airDml += '\n' + formatBlockNote('  ', area.note);
         }
 
         airDml += `}\n\n`;
@@ -330,4 +330,25 @@ function escapeIdentifier(name: string): string {
 function escapeString(str: string | undefined): string {
   if (!str) return '';
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+}
+
+/**
+ * Format a block-level `Note:` value.
+ *
+ * Multi-line notes are emitted as a triple-quoted (heredoc) block so the text
+ * stays readable and round-trips faithfully through the lexer. Single-line
+ * notes keep the compact double-quoted form. The triple-quoted form is only
+ * used when the note does not itself contain the `'''` delimiter.
+ *
+ * @param indent leading indentation of the `Note:` keyword (e.g. '  ')
+ */
+function formatBlockNote(indent: string, note: string): string {
+  if (note.includes('\n') && !note.includes("'''")) {
+    const body = note
+      .split('\n')
+      .map((line) => (line === '' ? '' : `${indent}  ${line}`))
+      .join('\n');
+    return `${indent}Note: '''\n${body}\n${indent}'''\n`;
+  }
+  return `${indent}Note: "${escapeString(note)}"\n`;
 }

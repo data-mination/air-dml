@@ -6,7 +6,7 @@
  */
 
 import type { Token, SourcePosition } from './tokens';
-import { TokenType } from './tokens';
+import { TokenType, isKeywordType } from './tokens';
 import type {
   ProgramNode,
   ProjectNode,
@@ -265,24 +265,17 @@ export class Parser {
       this.collectComments();
       if (this.check(TokenType.RBRACE)) break;
 
-      // Check for top-level keywords that indicate we've hit a new definition
-      // BUT: keywords like 'project', 'table', 'ref', 'area' can also be column names
-      // Only treat as unclosed table if followed by { (a block opening)
-      if (this.isTopLevelKeyword()) {
-        const next = this.peekNext();
-        const looksLikeColumnDef = next && next.type !== TokenType.LBRACE && (
-          next.type === TokenType.IDENTIFIER ||
-          next.type === TokenType.STRING ||
-          this.isKeyword(next.type)
+      // Check for top-level keywords that indicate we've hit a new definition.
+      // BUT: keywords like 'project', 'table', 'ref', 'area' can also be column
+      // names. Only treat as an unclosed table when the keyword unambiguously
+      // begins a new top-level definition (e.g. `Table valid {`), which can
+      // never occur inside a column definition.
+      if (this.isTopLevelKeyword() && this.startsNewTopLevelDefinition()) {
+        this.error(
+          'テーブル定義が閉じられていません。"}" が必要です',
+          'UNCLOSED_TABLE'
         );
-        if (!looksLikeColumnDef) {
-          this.error(
-            'テーブル定義が閉じられていません。"}" が必要です',
-            'UNCLOSED_TABLE'
-          );
-          break;
-        }
-        // Fall through: keyword used as column name (e.g., `project text [not null]`)
+        break;
       }
 
       if (this.check(TokenType.INDEXES)) {
@@ -318,6 +311,45 @@ export class Parser {
       type === TokenType.REF ||
       type === TokenType.AREA
     );
+  }
+
+  /**
+   * Heuristic for error recovery: does the current top-level keyword begin a
+   * NEW top-level definition (Table/Area/Project/Ref) rather than name a column?
+   *
+   * A column may legitimately be named with a keyword (e.g. `project text
+   * [not null]`), so we only treat it as a new definition for patterns that can
+   * never appear in a column definition:
+   *   - `Ref:` introducer form
+   *   - `<Keyword> {`        (block opens immediately)
+   *   - `<Keyword> <name> {` (named block; `{` after a name is never a column)
+   * This lets `parseTableBody` detect an unclosed table instead of silently
+   * swallowing the following definition.
+   */
+  private startsNewTopLevelDefinition(): boolean {
+    const type = this.peek().type;
+    const next = this.peekNext();
+    if (!next) return false;
+
+    // `Ref: a.b > c.d`
+    if (type === TokenType.REF && next.type === TokenType.COLON) {
+      return true;
+    }
+
+    // `<Keyword> {`
+    if (next.type === TokenType.LBRACE) {
+      return true;
+    }
+
+    // `<Keyword> <name> {`
+    if (
+      (next.type === TokenType.IDENTIFIER || next.type === TokenType.STRING) &&
+      this.peekAt(2)?.type === TokenType.LBRACE
+    ) {
+      return true;
+    }
+
+    return false;
   }
 
   private isColumnIdentifier(): boolean {
@@ -870,32 +902,11 @@ export class Parser {
   }
 
   private isKeyword(type: TokenType): boolean {
-    return [
-      TokenType.PROJECT,
-      TokenType.TABLE,
-      TokenType.AREA,
-      TokenType.REF,
-      TokenType.NOTE,
-      TokenType.INDEXES,
-      TokenType.COMMON_COLUMNS,
-      TokenType.PK,
-      TokenType.FK,
-      TokenType.UNIQUE,
-      TokenType.NOT,
-      TokenType.NULL,
-      TokenType.INCREMENT,
-      TokenType.ALIAS,
-      TokenType.POS_X,
-      TokenType.POS_Y,
-      TokenType.WIDTH,
-      TokenType.HEIGHT,
-      TokenType.COLOR,
-      TokenType.SWAP_EDGE,
-      TokenType.DATABASE_TYPE,
-      TokenType.LABEL_HORIZONTAL,
-      TokenType.LABEL_VERTICAL,
-      TokenType.NAME,
-    ].includes(type);
+    // Delegate to the keyword set derived from KEYWORDS so every keyword
+    // (including constraint keywords like `hidden`/`obsolete`/`values`/
+    // `default`) can be used as a column / identifier name. Avoids the list
+    // drifting out of sync when new keywords are introduced.
+    return isKeywordType(type);
   }
 
   // ============================================
@@ -908,6 +919,10 @@ export class Parser {
 
   private peekNext(): Token | undefined {
     return this.tokens[this.pos + 1];
+  }
+
+  private peekAt(n: number): Token | undefined {
+    return this.tokens[this.pos + n];
   }
 
   private advance(): Token {

@@ -42,7 +42,9 @@ export class Lexer {
   private tokens: Token[] = [];
 
   constructor(source: string) {
-    this.source = source;
+    // Strip a leading UTF-8 BOM (U+FEFF) if present so files exported by
+    // editors that prepend a BOM (e.g. some Windows tools) parse correctly.
+    this.source = source.charCodeAt(0) === 0xfeff ? source.slice(1) : source;
   }
 
   /**
@@ -74,6 +76,18 @@ export class Lexer {
     // Line comment
     if (ch === '/' && this.peekNext() === '/') {
       this.scanLineComment();
+      return;
+    }
+
+    // Triple-quoted (heredoc) string literals: '''...''' or """..."""
+    // Used for multi-line Project / Table / Area / Column notes (AIR-DML extension).
+    // Must be checked before single-character string handling.
+    if (ch === '"' && this.peekNext() === '"' && this.peekAt(2) === '"') {
+      this.scanTripleString('"');
+      return;
+    }
+    if (ch === "'" && this.peekNext() === "'" && this.peekAt(2) === "'") {
+      this.scanTripleString("'");
       return;
     }
 
@@ -189,6 +203,78 @@ export class Lexer {
 
     this.advance(); // closing quote
     this.addToken(tokenType, value, start);
+  }
+
+  /**
+   * Scan a triple-quoted (heredoc) string literal: '''...''' or """..."""
+   *
+   * Contents are captured raw (no escape processing) and span multiple lines.
+   * For readability the value is normalized:
+   *   - a single leading newline immediately after the opening quote is removed
+   *   - a trailing newline plus indentation before the closing quote is removed
+   *   - the common leading indentation shared by all non-blank lines is stripped
+   * Emitted as a STRING token so it is treated like any other string value.
+   */
+  private scanTripleString(quote: string): void {
+    const start = this.currentPosition();
+    this.advance(); // quote 1
+    this.advance(); // quote 2
+    this.advance(); // quote 3
+
+    let raw = '';
+    while (!this.isAtEnd()) {
+      // Closing triple quote?
+      if (
+        this.peek() === quote &&
+        this.peekNext() === quote &&
+        this.peekAt(2) === quote
+      ) {
+        break;
+      }
+      if (this.peek() === '\n') {
+        this.line++;
+        this.column = 1;
+      }
+      raw += this.advance();
+    }
+
+    if (this.isAtEnd()) {
+      throw new LexerError(
+        '三重引用符の文字列が閉じられていません',
+        start,
+        this.source.slice(start.offset, Math.min(start.offset + 20, this.source.length))
+      );
+    }
+
+    this.advance(); // close quote 1
+    this.advance(); // close quote 2
+    this.advance(); // close quote 3
+
+    this.addToken(TokenType.STRING, this.normalizeHeredoc(raw), start);
+  }
+
+  /**
+   * Normalize heredoc content: trim surrounding blank lines and remove the
+   * common leading indentation so notes authored with block indentation read
+   * cleanly while preserving the relative structure of the text.
+   */
+  private normalizeHeredoc(raw: string): string {
+    // Drop a single leading newline (and any spaces/tabs before it) that
+    // follows the opening quote on its own line.
+    let text = raw.replace(/^[ \t]*\r?\n/, '');
+    // Drop a trailing newline plus indentation that precedes the closing quote.
+    text = text.replace(/\r?\n[ \t]*$/, '');
+
+    const lines = text.split('\n');
+    let minIndent = Infinity;
+    for (const line of lines) {
+      if (line.trim() === '') continue; // ignore blank lines
+      const match = line.match(/^[ \t]*/);
+      const indent = match ? match[0].length : 0;
+      if (indent < minIndent) minIndent = indent;
+    }
+    if (minIndent === Infinity || minIndent === 0) return text;
+    return lines.map((line) => line.slice(minIndent)).join('\n');
   }
 
   /**
@@ -400,6 +486,14 @@ export class Lexer {
   private peekNext(): string {
     if (this.pos + 1 >= this.source.length) return '';
     return this.source[this.pos + 1];
+  }
+
+  /**
+   * Peek at the character `n` positions ahead without consuming
+   */
+  private peekAt(n: number): string {
+    if (this.pos + n >= this.source.length) return '';
+    return this.source[this.pos + n];
   }
 
   /**

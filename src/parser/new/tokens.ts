@@ -150,3 +150,21 @@ export function matchKeyword(value: string): TokenType {
   const lower = value.toLowerCase();
   return KEYWORDS[lower] ?? TokenType.IDENTIFIER;
 }
+
+/**
+ * The set of token types that originate from keywords.
+ *
+ * Derived directly from {@link KEYWORDS} so it can never drift out of sync when
+ * new keywords are added — every keyword automatically remains usable as a
+ * column / identifier name (reserved-word collision avoidance).
+ */
+export const KEYWORD_TYPES: ReadonlySet<TokenType> = new Set(
+  Object.values(KEYWORDS)
+);
+
+/**
+ * Whether the given token type was produced from a keyword.
+ */
+export function isKeywordType(type: TokenType): boolean {
+  return KEYWORD_TYPES.has(type);
+}
