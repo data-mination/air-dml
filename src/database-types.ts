@@ -3,7 +3,7 @@
  * Provides data type lists for various database systems
  */
 
-import type { DataType } from './types';
+import type { DataType } from './types/index.js';
 
 /**
  * Supported database types

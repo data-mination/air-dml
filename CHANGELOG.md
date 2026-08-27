@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-08-27
+
+### Fixed
+- **Node.js の ESM からパッケージを import できなかった問題**: ビルド成果物 (`dist/`) の
+  相対 import に拡張子が付いておらず、`"type": "module"` のパッケージとして Node が
+  解決できなかった（`ERR_UNSUPPORTED_DIR_IMPORT`）。バンドラ（Vite/webpack 等）経由では
+  解決できていたため露見していなかった。
+  - `tsconfig.json` を `module`/`moduleResolution: NodeNext` に変更
+  - `src/` の相対 import 23 箇所に `.js` / `/index.js` を付与
+  - これにより素の Node ESM から `import { ... } from 'air-dml'` が動作する
+
+### Added
+- **`parseAirDMLSafe` を公開**: 実装は以前から存在したがパッケージの `exports` から
+  参照できなかった。例外を投げず `ParseResult` を返すため、外部入力のパースに適する。
+- **`ParseError` / `LexerError` を公開**: `parseAirDMLSafe` の失敗を `instanceof` で
+  種別判定できるようにするため。いずれも `Error` のサブクラス。
+
+### Removed
+- `package.json` の `exports` から誤った `"require": "./dist/index.js"` 条件を削除。
+  ESM ファイルを CommonJS 向けに指しており、Node 18/20 の `require()` からは必ず失敗していた。
+  今後は `ERR_PACKAGE_PATH_NOT_EXPORTED` という原因の分かるエラーになる。
+
+### Internal
+- `npm pack` した実パッケージを一時プロジェクトにインストールして `import` を検証する
+  ESM スモークテスト (`npm run test:esm`) を追加し、publish ワークフローに組み込んだ。
+  従来のテストは `src/` を直接 import していたため `dist/` を一切検証できていなかった。
+
+---
+
 ## [2.1.15] - 2026-05-10
 
 ### Added

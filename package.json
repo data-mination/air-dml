@@ -1,6 +1,6 @@
 {
   "name": "air-dml",
-  "version": "2.1.16",
+  "version": "2.2.0",
   "description": "AI-Ready Data Modeling Language - Independent AIR-DML parser with zero dependencies",
   "type": "module",
   "main": "dist/index.js",
@@ -9,8 +9,7 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.js"
+      "import": "./dist/index.js"
     }
   },
   "files": [
@@ -21,6 +20,7 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
+    "test:esm": "node scripts/smoke-esm.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "prepublishOnly": "npm run build",

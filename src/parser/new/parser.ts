@@ -5,8 +5,8 @@
  * Produces an AST from a token stream.
  */
 
-import type { Token, SourcePosition } from './tokens';
-import { TokenType, isKeywordType } from './tokens';
+import type { Token, SourcePosition } from './tokens.js';
+import { TokenType, isKeywordType } from './tokens.js';
 import type {
   ProgramNode,
   ProjectNode,
@@ -22,7 +22,7 @@ import type {
   AreaSettings,
   IndexNode,
   IndexSettings,
-} from './ast';
+} from './ast.js';
 
 /**
  * Parse error with position information

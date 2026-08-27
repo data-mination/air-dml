@@ -4,7 +4,7 @@
  * Defines the structure of the parsed AIR-DML document.
  */
 
-import type { SourcePosition } from './tokens';
+import type { SourcePosition } from './tokens.js';
 
 /**
  * Source range (start and end positions)

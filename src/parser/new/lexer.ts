@@ -15,7 +15,7 @@ import {
   TokenType,
   SourcePosition,
   matchKeyword,
-} from './tokens';
+} from './tokens.js';
 
 /**
  * Lexer error with position information

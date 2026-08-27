@@ -5,17 +5,17 @@
  * It replaces the @dbml/core dependency with a hand-written recursive descent parser.
  */
 
-import { Lexer, LexerError } from './lexer';
-import { Parser, ParseError } from './parser';
-import { transformAstToDiagram, type TransformOptions } from './transformer';
-import type { Diagram, ParseResult } from '../../types';
+import { Lexer, LexerError } from './lexer.js';
+import { Parser, ParseError } from './parser.js';
+import { transformAstToDiagram, type TransformOptions } from './transformer.js';
+import type { Diagram, ParseResult } from '../../types/index.js';
 
 // Re-export types and classes
-export { Lexer, LexerError } from './lexer';
-export { Parser, ParseError } from './parser';
-export { transformAstToDiagram, type TransformOptions } from './transformer';
-export type * from './ast';
-export type * from './tokens';
+export { Lexer, LexerError } from './lexer.js';
+export { Parser, ParseError } from './parser.js';
+export { transformAstToDiagram, type TransformOptions } from './transformer.js';
+export type * from './ast.js';
+export type * from './tokens.js';
 
 /**
  * Parse AIR-DML text to Diagram object

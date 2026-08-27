@@ -5,13 +5,19 @@
  * @packageDocumentation
  */
 
-export { parseAirDML, exportToAirDML } from './parser';
+export {
+  parseAirDML,
+  parseAirDMLSafe,
+  exportToAirDML,
+  ParseError,
+  LexerError,
+} from './parser/index.js';
 export {
   getDataTypesForDatabase,
   getMergedDataTypes,
   DATABASE_TYPES,
   type DatabaseType,
-} from './database-types';
+} from './database-types.js';
 export type {
   Diagram,
   Table,
@@ -23,4 +29,4 @@ export type {
   Cardinality,
   Position,
   ParseResult,
-} from './types';
+} from './types/index.js';

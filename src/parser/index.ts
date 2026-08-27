@@ -16,10 +16,10 @@ export {
   Parser,
   ParseError,
   transformAstToDiagram,
-} from './new';
+} from './new/index.js';
 
-import { parseAirDML as parseAirDMLNew } from './new';
-import type { Diagram, ParseResult } from '../types';
+import { parseAirDML as parseAirDMLNew } from './new/index.js';
+import type { Diagram, ParseResult } from '../types/index.js';
 
 /**
  * Parse AIR-DML text to Diagram object

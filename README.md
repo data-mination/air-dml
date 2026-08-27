@@ -41,6 +41,10 @@ Generate ER diagrams from natural language using AI. Mode-ai is the reference im
 npm install air-dml
 ```
 
+> **ESM only.** This package is published as an ES module (`"type": "module"`) and
+> requires **Node.js 18 or later**. Use `import`; `require()` is not supported.
+> If you need it from CommonJS, use a dynamic `await import('air-dml')`.
+
 ## Quick Start
 
 ```typescript
@@ -218,6 +222,57 @@ Parse AIR-DML text into a Diagram object.
 - `diagramId` - Optional diagram ID
 
 **Returns:** `Diagram` object
+
+### `parseAirDMLSafe(airDmlText: string, diagramId?: string): ParseResult`
+
+Parse AIR-DML text and return a `ParseResult` instead of throwing. This is the
+recommended API for handling untrusted or user-supplied input, since parse
+failures are returned as values rather than exceptions.
+
+**Parameters:**
+- `airDmlText` - AIR-DML formatted text
+- `diagramId` - Optional diagram ID
+
+**Returns:** `ParseResult` — `{ success, diagram?, error?, warnings? }`
+
+```typescript
+import { parseAirDMLSafe } from 'air-dml';
+
+const result = parseAirDMLSafe(`
+  Table users {
+    id serial [pk]
+  }
+`);
+
+if (result.success) {
+  console.log(result.diagram.tables);
+} else {
+  console.error(result.error);
+}
+```
+
+> Use `parseAirDML` when a parse failure is a programming error and you want it
+> to throw; use `parseAirDMLSafe` when you want to inspect and report the failure.
+
+### `ParseError` / `LexerError`
+
+Error classes thrown by `parseAirDML` and reported by `parseAirDMLSafe`.
+Both extend `Error`, so they can be distinguished with `instanceof`.
+
+- `LexerError` - the input could not be tokenized (invalid character, unterminated string, ...)
+- `ParseError` - the tokens could not be assembled into a valid document
+
+```typescript
+import { parseAirDML, ParseError, LexerError } from 'air-dml';
+
+try {
+  parseAirDML(text);
+} catch (e) {
+  if (e instanceof LexerError) console.error('Tokenization failed:', e.message);
+  else if (e instanceof ParseError) console.error('Syntax error:', e.message);
+  else throw e;
+}
+```
 
 ### `exportToAirDML(diagram: Diagram): string`
 

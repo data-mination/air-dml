@@ -16,7 +16,16 @@ jobs:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
 
-      - run: npm install
+      - run: npm ci
+
+      # 既存の vitest スイート（src/ を直接 import）
+      - run: npm test
+
+      - run: npm run build
+
+      # publish される実パッケージを Node ESM から import して検証する。
+      # v2.2.0 の ERR_UNSUPPORTED_DIR_IMPORT はここが無かったためすり抜けた。
+      - run: npm run test:esm
 
       - run: npm publish --access public
         env:

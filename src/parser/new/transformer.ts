@@ -10,7 +10,7 @@ import type {
   ColumnNode,
   RefNode,
   AreaNode,
-} from './ast';
+} from './ast.js';
 import type {
   Diagram,
   Table,
@@ -19,7 +19,7 @@ import type {
   Area,
   DataType,
   RelationshipType,
-} from '../../types';
+} from '../../types/index.js';
 
 /**
  * Transform options
