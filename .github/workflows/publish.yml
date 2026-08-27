@@ -8,13 +8,25 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+
+    # npm Trusted Publishing (OIDC) に必須。
+    # これにより長期トークン（NPM_TOKEN）なしで publish できる。
+    # 参照: https://docs.npmjs.com/trusted-publishers
+    permissions:
+      contents: read
+      id-token: write
+
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # Trusted Publishing の要件は Node 22.14.0 以上 / npm 11.5.1 以上
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
+
+      # ランナー同梱の npm バージョンに依存しないよう明示的に更新する
+      - run: npm install -g npm@latest
 
       - run: npm ci
 
@@ -27,6 +39,6 @@ jobs:
       # v2.2.0 の ERR_UNSUPPORTED_DIR_IMPORT はここが無かったためすり抜けた。
       - run: npm run test:esm
 
+      # Trusted Publishing のため NODE_AUTH_TOKEN は不要。
+      # provenance（来歴証明）は OIDC 経由の publish で自動付与される。
       - run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
