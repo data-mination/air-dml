@@ -84,7 +84,7 @@
 - [x] ゲート1 静的解析（tsc）2026-11-28 終了コード0
 - [x] ゲート2 単体・結合（vitest・build・test:esm）2026-11-28 緑。vitest 143件合格・build 成功・ESM のスモークテスト成功で、`main`（`bd81a16`）と同じ
 - [x] ゲート3 総合（`npm pack --dry-run` の中身の比較）2026-11-28 入るファイル43個の一覧が `main` と同じ。`publish.yml` は YAML として読め、`on` は `release: types: [published]` だけ、`id-token: write` と8つの手順は変わらない
-- [ ] セルフ監査（1回目 `1a8d246` は REQUEST_CHANGES・必須1件。受入条件6のブランチ保護と自動削除が未設定だった → ゲート4の前に設定した）
+- [x] セルフ監査 APPROVE 2026-11-28。1回目 `1a8d246` は REQUEST_CHANGES・必須1件（受入条件6のブランチ保護と自動削除が未設定だった → ゲート4の前に設定した）。2回目 `a073133` は APPROVE・必須0件
 - [ ] ゲート4 人間QA（承認者: 半田 / 日付: ）
 - [ ] マージ済み（PR #）／ブランチ・worktree を畳んだ
 
