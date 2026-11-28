@@ -210,7 +210,7 @@ Lineage mart_campaign_daily [alias: "Daily campaign results"] {
 ```
 
 - Join kinds: `inner`, `left`, `right`, `full`, `cross`. Transformations: `aggregate`, `cast`, `calc`, `function`, `case`, `coalesce`, `constant`.
-- Join order: joins in a process are applied in the order written. The left name of the first `Join A, B` is the starting table (`FROM`); each `Join A, B` joins `B` to the result so far, where `A` is a name that has already appeared. Read the kind as `<result so far> <kind> JOIN B`: `left` keeps every row of the result so far, `right` keeps every row of `B`. `lintLineages` does not check this order.
+- Join order: joins in a process are applied in the order written. The left name of the first `Join A, B` is the starting table (`FROM`); each `Join A, B` joins `B` to the result so far, where `A` is a name that has already appeared and `B` is a name not yet used in the process. Read the kind as `<result so far> <kind> JOIN B`: `left` keeps every row of the result so far, `right` keeps every row of `B`. `lintLineages` does not check this order.
 - No new reserved words: `Lineage`, `Process` and `Join` can still be used as table or column names.
 - `<-`, `->` and `=` are valid only inside `Lineage`. Parsers older than 2.3.0 cannot read a document that contains `Lineage`.
 - See `SPECIFICATION.md` section 2.6 for the full syntax.
