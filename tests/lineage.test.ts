@@ -529,6 +529,24 @@ Table b {
     );
   });
 
+  it('警告の位置は1回だけ付く', () => {
+    const result = parseAirDMLSafe(`
+Table a {
+  id int
+}
+x -> y
+`);
+    expect(result.success).toBe(true);
+    expect(result.warnings).toEqual(["[5:1] 予期しないトークンです: 'x'"]);
+    const equals = parseAirDMLSafe(`
+Table a {
+  id int [default = 1]
+}
+`);
+    expect(equals.warnings?.length).toBe(1);
+    expect(equals.warnings?.[0]).toMatch(/^\[3:19\] [^[]/);
+  });
+
   it('Lineage の外の <- と -> も、そのブロックだけを落とす', () => {
     const result = parseAirDMLSafe(`
 Table a {
@@ -571,7 +589,7 @@ Area "z" [color: "#1976D2"] {
     expect(result.success).toBe(true);
     expect(result.diagram?.tables.map((t) => t.name)).toEqual(['b']);
     expect(result.diagram?.areas).toHaveLength(1);
-    expect(result.warnings).toEqual(['[2:20] [2:20] 文字列が必要です']);
+    expect(result.warnings).toEqual(['[2:20] 文字列が必要です']);
   });
 
   it('論理名の付いた lineage という列でも、2.2.0 と同じ結果にする', () => {
@@ -586,7 +604,7 @@ Table b [color: "#FF0000"] {
 }
 `);
     expect(result.diagram?.tables.map((t) => t.name)).toEqual(['b']);
-    expect(result.warnings).toEqual(['[2:17] [2:17] 文字列が必要です']);
+    expect(result.warnings).toEqual(['[2:17] 文字列が必要です']);
   });
 
   it('{ の無い Lineage は Lineage として読まず、2.2.0 と同じ結果にする', () => {
@@ -598,7 +616,7 @@ Table b [color: "#FF0000"] {
 `);
     expect(result.diagram?.tables.map((t) => t.name)).toEqual(['b']);
     expect('lineages' in (result.diagram as Diagram)).toBe(false);
-    expect(result.warnings).toEqual(["[1:1] [1:1] 予期しないトークンです: 'Lineage'"]);
+    expect(result.warnings).toEqual(["[1:1] 予期しないトークンです: 'Lineage'"]);
   });
 });
 

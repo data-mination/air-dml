@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-11-28
+
+### Fixed
+- 解析の警告（`parseAirDMLSafe` の `warnings`）で、位置が2回付いていた
+  （`[4:1] [4:1] …`）のを、1回だけにした（`[4:1] …`）。
+- `package.json` の `repository.url` を、npm の正規の形
+  （`git+https://github.com/data-mination/air-dml.git`）にした。
+
+### Documentation
+- `SPECIFICATION.md` 2.6 と README に、`Join` の結合の順と、結合の種類の向きを書いた。
+
 ## [2.3.0] - 2026-11-28
 
 ### Added
