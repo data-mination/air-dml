@@ -359,6 +359,36 @@ Lineage 作られる表 [alias: "説明"] {
 - `Lineage` の中の `//` コメントは、書き出しでは残りません。
 - 2.3.0 より古いパーサーは、`Lineage` を含む文書を読めません（`=` で文書全体の解析が失敗します）。
 
+#### 結合の順
+
+1つの工程に `Join` を複数書いたときは、次のように読みます。
+
+1. `Join` は、**書いた順**に結合します。
+2. 最初の `Join A, B` の `A` が**起点**（SQL の `FROM` の表）になり、そこへ `B` を結合します。
+3. 2つ目以降の `Join A, B` は、**それまでの結果**に `B` を結合します。`A` には、それまでに出てきた名前（起点か、前の `Join` の `B`）を書きます。`B` には、その工程でまだ出てきていない名前を書きます。
+4. 結合の種類は「それまでの結果 `<種類>` JOIN `B`」と読みます。
+
+| 種類 | 残る行 |
+|---|---|
+| `left` | それまでの結果をすべて残し、`B` の行を寄せる（相手が無ければ `B` の列は NULL） |
+| `right` | `B` の行をすべて残す |
+| `inner` | 両方に相手がある行だけ |
+| `full` | 両方の行をすべて残す |
+| `cross` | すべての組み合わせ（キーを書かない） |
+
+5. この順は、`lintLineages` では確かめません。
+
+下の例の MART の `Process 3` は、SQL で読むと次の順になります（AIR-DML は SQL の写しではないので、読み方の説明としてだけ示します）。
+
+```sql
+FROM imp                                            -- 最初の Join の左が起点
+INNER JOIN dwh_campaign
+  ON imp.campaign_id = dwh_campaign.campaign_id     -- 1つ目の Join
+LEFT JOIN conv
+  ON imp.served_date = conv.conv_date
+ AND imp.campaign_id = conv.campaign_id             -- 2つ目の Join。それまでの結果を残し、conv を寄せる
+```
+
 #### 検査（`lintLineages`）
 
 解析とは別の関数 `lintLineages(diagram)` が、構造の誤り（error）と意図の書き漏れ（warning）を返します。
