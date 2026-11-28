@@ -10,6 +10,10 @@ import type {
   ColumnNode,
   RefNode,
   AreaNode,
+  LineageNode,
+  LineageProcessNode,
+  LineageJoinNode,
+  LineageColumnNode,
 } from './ast.js';
 import type {
   Diagram,
@@ -19,6 +23,10 @@ import type {
   Area,
   DataType,
   RelationshipType,
+  Lineage,
+  LineageProcess,
+  LineageJoin,
+  LineageColumn,
 } from '../../types/index.js';
 
 /**
@@ -57,7 +65,7 @@ export function transformAstToDiagram(
     transformArea(areaNode, tables)
   );
 
-  return {
+  const diagram: Diagram = {
     id: diagramId,
     name: projectName,
     project: projectName,
@@ -69,6 +77,71 @@ export function transformAstToDiagram(
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+
+  // Lineage (T-002): add the key only when the text has a Lineage block, so
+  // that the result for existing documents keeps its shape.
+  if (ast.lineages && ast.lineages.length > 0) {
+    diagram.lineages = ast.lineages.map(transformLineage);
+  }
+
+  return diagram;
+}
+
+/**
+ * Transform LineageNode to Lineage (T-002)
+ */
+function transformLineage(node: LineageNode): Lineage {
+  const lineage: Lineage = {
+    name: node.name,
+    processes: node.processes.map(transformLineageProcess),
+  };
+  if (node.alias !== undefined) lineage.logicalName = node.alias;
+  if (node.note !== undefined) lineage.note = node.note;
+  if (node.flow !== undefined) {
+    lineage.flow = node.flow.map((e) => ({ from: e.from, to: e.to }));
+  }
+  if (node.leadingComments && node.leadingComments.length > 0) {
+    lineage.leadingComments = [...node.leadingComments];
+  }
+  return lineage;
+}
+
+function transformLineageProcess(node: LineageProcessNode): LineageProcess {
+  const process: LineageProcess = {
+    no: node.no,
+    joins: node.joins.map(transformLineageJoin),
+    columns: node.columns.map(transformLineageColumn),
+  };
+  if (node.name !== undefined) process.name = node.name;
+  if (node.alias !== undefined) process.logicalName = node.alias;
+  if (node.note !== undefined) process.note = node.note;
+  return process;
+}
+
+function transformLineageJoin(node: LineageJoinNode): LineageJoin {
+  const join: LineageJoin = {
+    left: node.left,
+    right: node.right,
+    keys: node.keys.map((k) => ({
+      left: { source: k.left.source, column: k.left.column },
+      right: { source: k.right.source, column: k.right.column },
+    })),
+  };
+  if (node.joinKind !== undefined) join.kind = node.joinKind;
+  if (node.note !== undefined) join.note = node.note;
+  return join;
+}
+
+function transformLineageColumn(node: LineageColumnNode): LineageColumn {
+  const column: LineageColumn = {
+    name: node.name,
+    sources: node.sources.map((s) => ({ ...s })),
+  };
+  if (node.pk) column.pk = true;
+  if (node.transform !== undefined) column.transform = node.transform;
+  if (node.note !== undefined) column.note = node.note;
+  if (node.expr !== undefined) column.expr = node.expr;
+  return column;
 }
 
 /**

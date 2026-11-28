@@ -157,4 +157,72 @@ export interface ProgramNode extends ASTNode {
   tables: TableNode[];
   refs: RefNode[];
   areas: AreaNode[];
+  lineages: LineageNode[];
+}
+
+// ============================================
+// Lineage (AIR-DML specific, T-002)
+// ============================================
+
+/**
+ * Lineage block: how one table is built.
+ */
+export interface LineageNode extends ASTNode {
+  kind: 'Lineage';
+  name: string;
+  alias?: string;
+  note?: string;
+  /** `Process 0` edges. undefined when `Process 0` is omitted. */
+  flow?: LineageFlowEdgeNode[];
+  processes: LineageProcessNode[];
+}
+
+export interface LineageFlowEdgeNode {
+  from: number | string;
+  to: number | string;
+}
+
+export interface LineageProcessNode {
+  no: number;
+  name?: string;
+  alias?: string;
+  note?: string;
+  joins: LineageJoinNode[];
+  columns: LineageColumnNode[];
+}
+
+export type LineageJoinKindNode = 'inner' | 'left' | 'right' | 'full' | 'cross';
+
+export interface LineageJoinNode {
+  left: string;
+  right: string;
+  joinKind?: LineageJoinKindNode;
+  note?: string;
+  keys: {
+    left: { source: string; column: string };
+    right: { source: string; column: string };
+  }[];
+}
+
+export type LineageSourceNode =
+  | { kind: 'column'; source: string; column: string }
+  | { kind: 'table'; source: string }
+  | { kind: 'constant'; value: string };
+
+export type LineageTransformNode =
+  | 'aggregate'
+  | 'cast'
+  | 'calc'
+  | 'function'
+  | 'case'
+  | 'coalesce'
+  | 'constant';
+
+export interface LineageColumnNode {
+  name: string;
+  sources: LineageSourceNode[];
+  pk?: boolean;
+  transform?: LineageTransformNode;
+  note?: string;
+  expr?: string;
 }

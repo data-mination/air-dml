@@ -222,6 +222,91 @@ export interface Area {
 }
 
 /**
+ * `Process 0` edge: process number → process number, or the last process →
+ * the built table (`to` is then the Lineage name) - AIR-DML extension (T-002)
+ */
+export interface LineageFlowEdge {
+  from: number | string;
+  to: number | string;
+}
+
+/** Join kind in a Lineage process */
+export type LineageJoinKind = 'inner' | 'left' | 'right' | 'full' | 'cross';
+
+/** `source.column` reference in a Lineage */
+export interface LineageColumnRef {
+  /** Table name or process name */
+  source: string;
+  column: string;
+}
+
+/** Join in a Lineage process */
+export interface LineageJoin {
+  left: string;
+  right: string;
+  /** undefined when not written (lintLineages reports it) */
+  kind?: LineageJoinKind;
+  note?: string;
+  keys: { left: LineageColumnRef; right: LineageColumnRef }[];
+}
+
+/** Where a built column comes from */
+export type LineageSource =
+  | { kind: 'column'; source: string; column: string }
+  | { kind: 'table'; source: string }
+  | { kind: 'constant'; value: string };
+
+/** Kind of transformation applied to a built column */
+export type LineageTransform =
+  | 'aggregate'
+  | 'cast'
+  | 'calc'
+  | 'function'
+  | 'case'
+  | 'coalesce'
+  | 'constant';
+
+/** A built column in a Lineage process */
+export interface LineageColumn {
+  name: string;
+  sources: LineageSource[];
+  /** Decides one row of the process */
+  pk?: boolean;
+  /** undefined = copied as is */
+  transform?: LineageTransform;
+  note?: string;
+  /** Optional expression; not checked */
+  expr?: string;
+}
+
+/** One process (step) in a Lineage */
+export interface LineageProcess {
+  no: number;
+  /** Name used to refer to this process's columns from other processes */
+  name?: string;
+  logicalName?: string;
+  note?: string;
+  joins: LineageJoin[];
+  columns: LineageColumn[];
+}
+
+/**
+ * How one table is built - AIR-DML extension (T-002)
+ */
+export interface Lineage {
+  /** The built table's name */
+  name: string;
+  logicalName?: string;
+  note?: string;
+  /** `Process 0`. undefined when omitted (one process: `1 -> name`) */
+  flow?: LineageFlowEdge[];
+  /** In written order (`Process 0` excluded) */
+  processes: LineageProcess[];
+  /** Leading comments (comments immediately before this block) */
+  leadingComments?: string[];
+}
+
+/**
  * Diagram definition
  */
 export interface Diagram {
@@ -242,6 +327,9 @@ export interface Diagram {
 
   /** Reference list */
   references: Reference[];
+
+  /** Lineage list - AIR-DML extension (T-002). Absent when the text has none */
+  lineages?: Lineage[];
 
   /** Area list - AIR-DML extension */
   areas?: Area[];

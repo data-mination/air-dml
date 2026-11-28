@@ -22,7 +22,40 @@ import type {
   AreaSettings,
   IndexNode,
   IndexSettings,
+  LineageNode,
+  LineageFlowEdgeNode,
+  LineageProcessNode,
+  LineageJoinNode,
+  LineageJoinKindNode,
+  LineageColumnNode,
+  LineageSourceNode,
+  LineageTransformNode,
 } from './ast.js';
+
+const LINEAGE_JOIN_KINDS: readonly LineageJoinKindNode[] = [
+  'inner',
+  'left',
+  'right',
+  'full',
+  'cross',
+];
+
+const LINEAGE_TRANSFORMS: readonly LineageTransformNode[] = [
+  'aggregate',
+  'cast',
+  'calc',
+  'function',
+  'case',
+  'coalesce',
+  'constant',
+];
+
+/** Symbols that are only valid inside a Lineage block (T-002). */
+const LINEAGE_ONLY_SYMBOLS: ReadonlySet<TokenType> = new Set([
+  TokenType.ARROW_LEFT,
+  TokenType.ARROW_RIGHT,
+  TokenType.EQUALS,
+]);
 
 /**
  * Parse error with position information
@@ -73,6 +106,7 @@ export class Parser {
     const tables: TableNode[] = [];
     const refs: RefNode[] = [];
     const areas: AreaNode[] = [];
+    const lineages: LineageNode[] = [];
 
     while (!this.isAtEnd()) {
       // Collect comments
@@ -80,33 +114,52 @@ export class Parser {
 
       if (this.isAtEnd()) break;
 
+      const blockStart = this.pos;
+      let inLineage = false;
+
       try {
         // Consume pending comments before parsing each top-level element
         const leadingComments = this.consumePendingComments();
 
         if (this.check(TokenType.PROJECT)) {
-          project = this.parseProject();
-          if (leadingComments.length > 0) {
-            project.leadingComments = leadingComments;
+          const parsed = this.parseProject();
+          if (this.acceptNonLineageBlock(blockStart)) {
+            project = parsed;
+            if (leadingComments.length > 0) {
+              project.leadingComments = leadingComments;
+            }
           }
         } else if (this.check(TokenType.TABLE)) {
           const table = this.parseTable();
           if (leadingComments.length > 0) {
             table.leadingComments = leadingComments;
           }
-          tables.push(table);
+          if (this.acceptNonLineageBlock(blockStart)) {
+            tables.push(table);
+          }
         } else if (this.check(TokenType.REF)) {
           const ref = this.parseRef();
           if (leadingComments.length > 0) {
             ref.leadingComments = leadingComments;
           }
-          refs.push(ref);
+          if (this.acceptNonLineageBlock(blockStart)) {
+            refs.push(ref);
+          }
         } else if (this.check(TokenType.AREA)) {
           const area = this.parseArea();
           if (leadingComments.length > 0) {
             area.leadingComments = leadingComments;
           }
-          areas.push(area);
+          if (this.acceptNonLineageBlock(blockStart)) {
+            areas.push(area);
+          }
+        } else if (this.isLineageStart()) {
+          inLineage = true;
+          const lineage = this.parseLineage();
+          if (leadingComments.length > 0) {
+            lineage.leadingComments = leadingComments;
+          }
+          lineages.push(lineage);
         } else if (this.check(TokenType.EOF)) {
           break;
         } else {
@@ -122,7 +175,13 @@ export class Parser {
         // Recover from errors by skipping to next sync point
         if (e instanceof ParseError) {
           this.errors.push(e);
-          this.synchronize();
+          if (inLineage) {
+            // A Lineage block nests `{}`; skip the whole block so that parsing
+            // does not resume in the middle of it.
+            this.skipBlockFrom(blockStart);
+          } else {
+            this.synchronize();
+          }
         } else {
           throw e;
         }
@@ -133,6 +192,7 @@ export class Parser {
       kind: 'Program',
       range: { start, end: this.currentPosition() },
       project,
+      lineages,
       tables,
       refs,
       areas,
@@ -270,7 +330,10 @@ export class Parser {
       // names. Only treat as an unclosed table when the keyword unambiguously
       // begins a new top-level definition (e.g. `Table valid {`), which can
       // never occur inside a column definition.
-      if (this.isTopLevelKeyword() && this.startsNewTopLevelDefinition()) {
+      if (
+        (this.isTopLevelKeyword() && this.startsNewTopLevelDefinition()) ||
+        this.isLineageStart(true)
+      ) {
         this.error(
           'テーブル定義が閉じられていません。"}" が必要です',
           'UNCLOSED_TABLE'
@@ -802,6 +865,400 @@ export class Parser {
   // Inline Note
   // ============================================
 
+  // ============================================
+  // Lineage (T-002)
+  // ============================================
+
+  /** Contextual word check: `Lineage` / `Process` / `Join` are not keywords. */
+  private isWord(word: string, offset: number = 0): boolean {
+    const token = this.peekAt(offset);
+    return (
+      !!token &&
+      token.type === TokenType.IDENTIFIER &&
+      token.value.toLowerCase() === word
+    );
+  }
+
+  private isIdentifierLikeAt(offset: number): boolean {
+    const token = this.peekAt(offset);
+    if (!token) return false;
+    return (
+      token.type === TokenType.IDENTIFIER ||
+      token.type === TokenType.STRING ||
+      this.isKeyword(token.type)
+    );
+  }
+
+  /**
+   * `Lineage <name> {` or `Lineage <name> [` at the current position.
+   * `strict` accepts only the `{` form; used inside a table body, where
+   * `lineage varchar [pk]` is a valid column.
+   */
+  private isLineageStart(strict: boolean = false): boolean {
+    if (!this.isWord('lineage') || !this.isIdentifierLikeAt(1)) return false;
+    const after = this.peekAt(2)?.type;
+    return (
+      after === TokenType.LBRACE || (!strict && after === TokenType.LBRACKET)
+    );
+  }
+
+  /** Record a non-fatal problem without stopping the parse. */
+  private warn(message: string, code: string, token: Token = this.peek()): void {
+    this.errors.push(new ParseError(message, token.start, code));
+  }
+
+  /** Skip one unknown `name: value` attribute up to the next `,` or `]`. */
+  private skipUnknownAttribute(): void {
+    this.advance();
+    while (
+      !this.isAtEnd() &&
+      !this.check(TokenType.COMMA) &&
+      !this.check(TokenType.RBRACKET)
+    ) {
+      this.advance();
+    }
+  }
+
+  private parseLineageAliasSettings(): { alias?: string } {
+    const settings: { alias?: string } = {};
+    if (!this.check(TokenType.LBRACKET)) return settings;
+    this.advance(); // [
+    while (!this.check(TokenType.RBRACKET) && !this.isAtEnd()) {
+      if (this.check(TokenType.ALIAS)) {
+        this.advance();
+        this.expect(TokenType.COLON);
+        settings.alias = this.parseStringValue();
+      } else if (this.check(TokenType.COMMA)) {
+        this.advance();
+      } else {
+        this.skipUnknownAttribute();
+      }
+    }
+    this.expect(TokenType.RBRACKET);
+    return settings;
+  }
+
+  private parseLineage(): LineageNode {
+    const start = this.currentPosition();
+    this.advance(); // Lineage
+    const name = this.parseIdentifier();
+    const { alias } = this.parseLineageAliasSettings();
+    this.expect(TokenType.LBRACE);
+
+    let note: string | undefined;
+    let flow: LineageFlowEdgeNode[] | undefined;
+    const processes: LineageProcessNode[] = [];
+
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      if (this.check(TokenType.LINE_COMMENT)) {
+        this.advance();
+      } else if (
+        this.check(TokenType.NOTE) &&
+        this.peekNext()?.type === TokenType.COLON
+      ) {
+        note = this.parseInlineNote();
+      } else if (
+        this.isWord('process') &&
+        this.peekNext()?.type === TokenType.NUMBER
+      ) {
+        const processToken = this.peek();
+        this.advance(); // Process
+        const no = this.parseProcessNumber();
+        if (no === 0) {
+          const edges = this.parseLineageFlow();
+          if (flow) {
+            this.warn(
+              'Process 0 が2つあります。最初のものだけを使います',
+              'LINEAGE_DUPLICATE_FLOW',
+              processToken
+            );
+          } else {
+            flow = edges;
+          }
+        } else {
+          processes.push(this.parseLineageProcess(no));
+        }
+      } else {
+        this.error(
+          `Lineage の中で予期しないトークンです: '${this.peek().value}'`,
+          'LINEAGE_UNEXPECTED_TOKEN'
+        );
+      }
+    }
+    this.expect(TokenType.RBRACE);
+
+    const node: LineageNode = {
+      kind: 'Lineage',
+      range: { start, end: this.currentPosition() },
+      name,
+      processes,
+    };
+    if (alias !== undefined) node.alias = alias;
+    if (note !== undefined) node.note = note;
+    if (flow !== undefined) node.flow = flow;
+    return node;
+  }
+
+  private parseProcessNumber(): number {
+    const token = this.peek();
+    if (token.type !== TokenType.NUMBER || !/^\d+$/.test(token.value)) {
+      this.error(
+        'Process の番号は0以上の整数で書いてください',
+        'LINEAGE_PROCESS_NUMBER'
+      );
+    }
+    this.advance();
+    return Number(token.value);
+  }
+
+  /** `Process 0 { 1 -> 3  2 -> 3  3 -> target }` (after `Process 0`). */
+  private parseLineageFlow(): LineageFlowEdgeNode[] {
+    this.expect(TokenType.LBRACE);
+    const edges: LineageFlowEdgeNode[] = [];
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      if (this.check(TokenType.LINE_COMMENT)) {
+        this.advance();
+        continue;
+      }
+      let from = this.parseFlowNode();
+      if (!this.check(TokenType.ARROW_RIGHT)) {
+        this.error(
+          "Process 0 には '番号 -> 番号' の形で書いてください",
+          'LINEAGE_FLOW_SYNTAX'
+        );
+      }
+      while (this.check(TokenType.ARROW_RIGHT)) {
+        this.advance(); // ->
+        const to = this.parseFlowNode();
+        edges.push({ from, to });
+        from = to;
+      }
+    }
+    this.expect(TokenType.RBRACE);
+    return edges;
+  }
+
+  private parseFlowNode(): number | string {
+    const token = this.peek();
+    if (token.type === TokenType.NUMBER) {
+      if (!/^\d+$/.test(token.value)) {
+        this.error(
+          'Process 0 の番号は0以上の整数で書いてください',
+          'LINEAGE_FLOW_SYNTAX'
+        );
+      }
+      this.advance();
+      return Number(token.value);
+    }
+    if (this.isIdentifierLike()) {
+      return this.parseIdentifier();
+    }
+    this.error(
+      'Process 0 には工程の番号か、作られる表の名前を書いてください',
+      'LINEAGE_FLOW_SYNTAX'
+    );
+  }
+
+  /** `Process <no> [<name>] [alias: "…"] { … }` (after the number). */
+  private parseLineageProcess(no: number): LineageProcessNode {
+    let name: string | undefined;
+    if (this.isIdentifierLike()) {
+      name = this.parseIdentifier();
+    }
+    const { alias } = this.parseLineageAliasSettings();
+    this.expect(TokenType.LBRACE);
+
+    let note: string | undefined;
+    const joins: LineageJoinNode[] = [];
+    const columns: LineageColumnNode[] = [];
+
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      if (this.check(TokenType.LINE_COMMENT)) {
+        this.advance();
+      } else if (
+        this.check(TokenType.NOTE) &&
+        this.peekNext()?.type === TokenType.COLON
+      ) {
+        note = this.parseInlineNote();
+      } else if (
+        this.isWord('join') &&
+        this.isIdentifierLikeAt(1) &&
+        this.peekAt(2)?.type === TokenType.COMMA
+      ) {
+        joins.push(this.parseLineageJoin());
+      } else if (
+        this.isIdentifierLike() &&
+        this.peekNext()?.type === TokenType.ARROW_LEFT
+      ) {
+        columns.push(this.parseLineageColumn());
+      } else {
+        this.error(
+          `Process の中で予期しないトークンです: '${this.peek().value}'`,
+          'LINEAGE_UNEXPECTED_TOKEN'
+        );
+      }
+    }
+    this.expect(TokenType.RBRACE);
+
+    const node: LineageProcessNode = { no, joins, columns };
+    if (name !== undefined) node.name = name;
+    if (alias !== undefined) node.alias = alias;
+    if (note !== undefined) node.note = note;
+    return node;
+  }
+
+  /** `Join A, B [kind, note: "…"] { A.x = B.y … }` */
+  private parseLineageJoin(): LineageJoinNode {
+    this.advance(); // Join
+    const left = this.parseIdentifier();
+    this.expect(TokenType.COMMA);
+    const right = this.parseIdentifier();
+
+    const node: LineageJoinNode = { left, right, keys: [] };
+
+    if (this.check(TokenType.LBRACKET)) {
+      this.advance(); // [
+      while (!this.check(TokenType.RBRACKET) && !this.isAtEnd()) {
+        const token = this.peek();
+        const word = token.value.toLowerCase();
+        if (
+          token.type === TokenType.IDENTIFIER &&
+          (LINEAGE_JOIN_KINDS as readonly string[]).includes(word)
+        ) {
+          if (node.joinKind !== undefined) {
+            this.warn(
+              '結合の種類が2つ以上あります。最初のものだけを使います',
+              'LINEAGE_MULTIPLE_JOIN_KIND',
+              token
+            );
+          } else {
+            node.joinKind = word as LineageJoinKindNode;
+          }
+          this.advance();
+        } else if (
+          this.check(TokenType.NOTE) &&
+          this.peekNext()?.type === TokenType.COLON
+        ) {
+          node.note = this.parseInlineNote();
+        } else if (this.check(TokenType.COMMA)) {
+          this.advance();
+        } else {
+          this.skipUnknownAttribute();
+        }
+      }
+      this.expect(TokenType.RBRACKET);
+    }
+
+    if (this.check(TokenType.LBRACE)) {
+      this.advance(); // {
+      while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+        if (this.check(TokenType.LINE_COMMENT)) {
+          this.advance();
+          continue;
+        }
+        const l = this.parseLineageColumnRef();
+        this.expect(TokenType.EQUALS);
+        const r = this.parseLineageColumnRef();
+        node.keys.push({ left: l, right: r });
+      }
+      this.expect(TokenType.RBRACE);
+    }
+
+    return node;
+  }
+
+  private parseLineageColumnRef(): { source: string; column: string } {
+    const source = this.parseIdentifier();
+    this.expect(TokenType.DOT);
+    const column = this.parseIdentifier();
+    return { source, column };
+  }
+
+  /** `<column> <- <source>, … [pk, <transform>, note: "…", expr: `…`]` */
+  private parseLineageColumn(): LineageColumnNode {
+    const name = this.parseIdentifier();
+    this.expect(TokenType.ARROW_LEFT);
+
+    const sources: LineageSourceNode[] = [this.parseLineageSource()];
+    while (this.check(TokenType.COMMA)) {
+      this.advance();
+      sources.push(this.parseLineageSource());
+    }
+
+    const node: LineageColumnNode = { name, sources };
+
+    if (this.check(TokenType.LBRACKET)) {
+      this.advance(); // [
+      while (!this.check(TokenType.RBRACKET) && !this.isAtEnd()) {
+        const token = this.peek();
+        const word = token.value.toLowerCase();
+        if (this.check(TokenType.PK)) {
+          node.pk = true;
+          this.advance();
+        } else if (
+          token.type === TokenType.IDENTIFIER &&
+          (LINEAGE_TRANSFORMS as readonly string[]).includes(word)
+        ) {
+          if (node.transform !== undefined) {
+            this.warn(
+              '加工の種類は1つの列に1つまでです。最初のものだけを使います',
+              'LINEAGE_MULTIPLE_TRANSFORM',
+              token
+            );
+          } else {
+            node.transform = word as LineageTransformNode;
+          }
+          this.advance();
+        } else if (
+          this.check(TokenType.NOTE) &&
+          this.peekNext()?.type === TokenType.COLON
+        ) {
+          node.note = this.parseInlineNote();
+        } else if (
+          this.isWord('expr') &&
+          this.peekNext()?.type === TokenType.COLON
+        ) {
+          this.advance(); // expr
+          this.advance(); // :
+          node.expr = this.parseStringValue();
+        } else if (this.check(TokenType.COMMA)) {
+          this.advance();
+        } else {
+          this.skipUnknownAttribute();
+        }
+      }
+      this.expect(TokenType.RBRACKET);
+    }
+
+    return node;
+  }
+
+  /**
+   * A column source:
+   *   `name.column` (a table's or a process's column),
+   *   `name` (the whole table; counting rows),
+   *   `"…"` / `'…'` (a constant). A double-quoted name followed by `.` is a
+   *   quoted source name, not a constant.
+   */
+  private parseLineageSource(): LineageSourceNode {
+    const token = this.peek();
+    if (
+      token.type === TokenType.SINGLE_STRING ||
+      (token.type === TokenType.STRING &&
+        this.peekNext()?.type !== TokenType.DOT)
+    ) {
+      this.advance();
+      return { kind: 'constant', value: token.value };
+    }
+    const source = this.parseIdentifier();
+    if (this.check(TokenType.DOT)) {
+      this.advance();
+      const column = this.parseIdentifier();
+      return { kind: 'column', source, column };
+    }
+    return { kind: 'table', source };
+  }
+
   private parseInlineNote(): string {
     this.expect(TokenType.NOTE);
     this.expect(TokenType.COLON);
@@ -1006,12 +1463,66 @@ export class Parser {
         type === TokenType.PROJECT ||
         type === TokenType.TABLE ||
         type === TokenType.REF ||
-        type === TokenType.AREA
+        type === TokenType.AREA ||
+        this.isLineageStart()
       ) {
         return;
       }
       this.advance();
     }
+  }
+
+  /**
+   * Skip a whole block that starts at `startPos`, counting nested braces, and
+   * leave the position just after its closing `}`. Used to recover from an
+   * error inside a Lineage block (T-002).
+   */
+  private skipBlockFrom(startPos: number): void {
+    this.pos = startPos;
+    this.advance(); // the keyword itself
+    // Find the opening brace, but stop at the next top-level definition if the
+    // block never opens.
+    while (!this.isAtEnd() && !this.check(TokenType.LBRACE)) {
+      if (
+        (this.isTopLevelKeyword() && this.startsNewTopLevelDefinition()) ||
+        this.isLineageStart()
+      ) {
+        return;
+      }
+      this.advance();
+    }
+    let depth = 0;
+    while (!this.isAtEnd()) {
+      const type = this.advance().type;
+      if (type === TokenType.LBRACE) {
+        depth++;
+      } else if (type === TokenType.RBRACE) {
+        depth--;
+        if (depth === 0) return;
+      }
+    }
+  }
+
+  /**
+   * After parsing a non-Lineage block, reject it when it contains a symbol
+   * that is only valid inside Lineage (`<-`, `->`, `=`). The block is dropped
+   * and the error is recorded; the rest of the document is still parsed.
+   */
+  private acceptNonLineageBlock(startPos: number): boolean {
+    for (let i = startPos; i < this.pos; i++) {
+      const token = this.tokens[i];
+      if (LINEAGE_ONLY_SYMBOLS.has(token.type)) {
+        this.errors.push(
+          new ParseError(
+            `'${token.value}' は Lineage ブロックの中でだけ使えます`,
+            token.start,
+            'LINEAGE_SYMBOL_OUTSIDE'
+          )
+        );
+        return false;
+      }
+    }
+    return true;
   }
 
   private tokenTypeName(type: TokenType): string {

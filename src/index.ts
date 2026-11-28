@@ -29,4 +29,18 @@ export type {
   Cardinality,
   Position,
   ParseResult,
+  Lineage,
+  LineageFlowEdge,
+  LineageProcess,
+  LineageJoin,
+  LineageJoinKind,
+  LineageColumnRef,
+  LineageColumn,
+  LineageSource,
+  LineageTransform,
 } from './types/index.js';
+export {
+  lintLineages,
+  type LineageIssue,
+  type LineageIssueCode,
+} from './lineage/lint.js';
