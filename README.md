@@ -445,7 +445,7 @@ Apache-2.0 License - see [LICENSE](./LICENSE) file for details.
 
 ## Links
 
-- [GitHub Repository](https://github.com/hiroaki-handa/air-dml)
+- [GitHub Repository](https://github.com/data-mination/air-dml)
 - [npm Package](https://www.npmjs.com/package/air-dml)
 - [AIR-DML Specification](./SPECIFICATION.md)
 - [Mode-ai](https://mode-ai.io) - Reference implementation (AI-Powered Data Modeling Tool)

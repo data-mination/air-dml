@@ -44,11 +44,11 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/hiroaki-handa/air-dml.git"
+    "url": "https://github.com/data-mination/air-dml.git"
   },
-  "homepage": "https://github.com/hiroaki-handa/air-dml#readme",
+  "homepage": "https://github.com/data-mination/air-dml#readme",
   "bugs": {
-    "url": "https://github.com/hiroaki-handa/air-dml/issues"
+    "url": "https://github.com/data-mination/air-dml/issues"
   },
   "dependencies": {},
   "devDependencies": {
