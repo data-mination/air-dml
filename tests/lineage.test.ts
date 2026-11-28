@@ -550,6 +550,56 @@ Table c {
     expect(result.diagram?.references).toHaveLength(0);
     expect(result.warnings?.length).toBe(2);
   });
+
+  // Lineage を含まない文書の誤りからの回復は、2.2.0 と同じ結果にする。
+  // 期待値は、同じ文書を 2.2.0（main）で解析した結果。
+  it('lineage という列の後ろの、設定付きの Table・Area を落とさない（2.2.0 と同じ）', () => {
+    const result = parseAirDMLSafe(`Table a {
+  id int [default: ]
+  lineage varchar [not null]
+  x int
+}
+
+Table b [headercolor: "#FF0000"] {
+  id int [pk]
+}
+
+Area "z" [color: "#1976D2"] {
+  b
+}
+`);
+    expect(result.success).toBe(true);
+    expect(result.diagram?.tables.map((t) => t.name)).toEqual(['b']);
+    expect(result.diagram?.areas).toHaveLength(1);
+    expect(result.warnings).toEqual(['[2:20] [2:20] 文字列が必要です']);
+  });
+
+  it('論理名の付いた lineage という列でも、2.2.0 と同じ結果にする', () => {
+    const result = parseAirDMLSafe(`Table a {
+  id int [note: 1 2]
+  lineage varchar [alias: "系譜"]
+  x int
+}
+
+Table b [color: "#FF0000"] {
+  id int [pk]
+}
+`);
+    expect(result.diagram?.tables.map((t) => t.name)).toEqual(['b']);
+    expect(result.warnings).toEqual(['[2:17] [2:17] 文字列が必要です']);
+  });
+
+  it('{ の無い Lineage は Lineage として読まず、2.2.0 と同じ結果にする', () => {
+    const result = parseAirDMLSafe(`Lineage x [alias: "a"]
+
+Table b [color: "#FF0000"] {
+  id int [pk]
+}
+`);
+    expect(result.diagram?.tables.map((t) => t.name)).toEqual(['b']);
+    expect('lineages' in (result.diagram as Diagram)).toBe(false);
+    expect(result.warnings).toEqual(["[1:1] [1:1] 予期しないトークンです: 'Lineage'"]);
+  });
 });
 
 describe('Lineage: 書き出しと往復', () => {

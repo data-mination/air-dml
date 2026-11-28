@@ -332,7 +332,7 @@ export class Parser {
       // never occur inside a column definition.
       if (
         (this.isTopLevelKeyword() && this.startsNewTopLevelDefinition()) ||
-        this.isLineageStart(true)
+        this.isLineageStart()
       ) {
         this.error(
           'テーブル定義が閉じられていません。"}" が必要です',
@@ -890,16 +890,31 @@ export class Parser {
   }
 
   /**
-   * `Lineage <name> {` or `Lineage <name> [` at the current position.
-   * `strict` accepts only the `{` form; used inside a table body, where
-   * `lineage varchar [pk]` is a valid column.
+   * `Lineage <name> {` or `Lineage <name> [ … ] {` at the current position.
+   * The `{` after the settings is required: `lineage varchar [not null]` is a
+   * valid column, and a column is never followed by `{`. Without this, error
+   * recovery in documents without Lineage would change (T-002).
    */
-  private isLineageStart(strict: boolean = false): boolean {
+  private isLineageStart(): boolean {
     if (!this.isWord('lineage') || !this.isIdentifierLikeAt(1)) return false;
     const after = this.peekAt(2)?.type;
-    return (
-      after === TokenType.LBRACE || (!strict && after === TokenType.LBRACKET)
-    );
+    if (after === TokenType.LBRACE) return true;
+    if (after !== TokenType.LBRACKET) return false;
+    for (let i = 3; ; i++) {
+      const type = this.peekAt(i)?.type;
+      if (
+        type === undefined ||
+        type === TokenType.EOF ||
+        type === TokenType.LBRACE ||
+        type === TokenType.RBRACE ||
+        type === TokenType.LBRACKET
+      ) {
+        return false;
+      }
+      if (type === TokenType.RBRACKET) {
+        return this.peekAt(i + 1)?.type === TokenType.LBRACE;
+      }
+    }
   }
 
   /** Record a non-fatal problem without stopping the parse. */
