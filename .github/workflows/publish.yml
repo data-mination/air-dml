@@ -1,9 +1,10 @@
 name: Publish to npm
 
+# GitHub のリリースを公開したときに起動する（タグとリリースは `gh release create vX.Y.Z --target main` で作る）。
+# main は PR 経由でしか変えず、タグを手元から送る手順はとらない（T-001）。
 on:
-  push:
-    tags:
-      - 'v*'
+  release:
+    types: [published]
 
 jobs:
   publish:
