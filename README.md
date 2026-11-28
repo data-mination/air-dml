@@ -179,6 +179,41 @@ Area "Area Name" [
 }
 ```
 
+### Lineage (how a table is built, v2.3.0+)
+
+A `Lineage` block records how one table is built: the order of processes, joins, where each column comes from, the kind of transformation, and — above all — the intent (`Note:` / `note:`). Expressions (`expr:`) are optional.
+
+```airdml
+Lineage mart_campaign_daily [alias: "Daily campaign results"] {
+  Process 0 {
+    1 -> 2 -> mart_campaign_daily   // process order (omit when there is one process)
+  }
+
+  Process 1 imp [alias: "Impressions per day and campaign"] {
+    served_date <- dwh_impression_fact.served_date [pk]
+    campaign_id <- dwh_impression_fact.campaign_id [pk]
+    impressions <- dwh_impression_fact [aggregate, note: "count rows"]
+    Note: "Bundle each impression into day x campaign"
+  }
+
+  Process 2 [alias: "Finish"] {
+    Join imp, dwh_campaign [inner, note: "keep campaigns present in both"] {
+      imp.campaign_id = dwh_campaign.campaign_id
+    }
+    served_date   <- imp.served_date
+    campaign_id   <- imp.campaign_id
+    campaign_name <- dwh_campaign.campaign_name
+    impressions   <- imp.impressions
+    Note: "Add campaign names"
+  }
+}
+```
+
+- Join kinds: `inner`, `left`, `right`, `full`, `cross`. Transformations: `aggregate`, `cast`, `calc`, `function`, `case`, `coalesce`, `constant`.
+- No new reserved words: `Lineage`, `Process` and `Join` can still be used as table or column names.
+- `<-`, `->` and `=` are valid only inside `Lineage`. Parsers older than 2.3.0 cannot read a document that contains `Lineage`.
+- See `SPECIFICATION.md` section 2.6 for the full syntax.
+
 ## AI Generation Guidelines
 
 When using AI to generate AIR-DML, follow these rules:
@@ -281,7 +316,24 @@ Export a Diagram object to AIR-DML text.
 **Parameters:**
 - `diagram` - Diagram object
 
-**Returns:** AIR-DML formatted text
+**Returns:** AIR-DML formatted text (including `Lineage` blocks)
+
+### `lintLineages(diagram: Diagram): LineageIssue[]`
+
+Check the `Lineage` blocks of a parsed diagram. Parsing accepts any well-formed `Lineage`; this function reports structural errors (cycles in `Process 0`, no single arrow into the built table, unknown process numbers, …) and warnings (missing intent notes, missing join kind, columns that differ from the built `Table`, …).
+
+```typescript
+import { parseAirDMLSafe, lintLineages } from 'air-dml';
+
+const result = parseAirDMLSafe(text);
+if (result.success && result.diagram) {
+  for (const issue of lintLineages(result.diagram)) {
+    console.log(issue.severity, issue.code, issue.lineage, issue.process, issue.message);
+  }
+}
+```
+
+**Returns:** `{ code, severity: 'error' | 'warning', lineage, process?, column?, message }[]` (empty when there is no problem)
 
 ### `getDataTypesForDatabase(database: string): string[]`
 
@@ -381,10 +433,16 @@ interface Area {
 | **Area management** | Bounded context grouping with CommonColumns and per-area database type |
 | **Visual layout** | Coordinates, colors, and sizes for diagram rendering |
 | **Multi-DB** | Area-level database type (polyglot persistence) |
+| **Lineage** | How a table is built: process order, joins, column sources, and the intent of each transformation |
 | **AI-optimized** | LLM-friendly syntax designed for generation and interpretation |
 | **Zero dependencies** | Independent recursive descent parser |
 
 ## Changelog
+
+### v2.3.0 (2026-11)
+- Added the `Lineage` block (how a table is built) to parsing and `exportToAirDML`
+- Added `lintLineages` to check `Lineage` blocks
+- `<-`, `->` and `=` outside `Lineage` now drop only that block with a warning (previously the whole parse failed)
 
 ### v2.1.9 (2026-04)
 - Added `values: "key=label/..."` column attribute for enum/classification values

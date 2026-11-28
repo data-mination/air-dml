@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-11-28
+
+### Added
+- **`Lineage` ブロック**: 1つの表がどの表から、どんな加工を経て作られたか（リネージ）を書く。
+  `Process 0` の加工の順序（`1 -> 2 -> 表`）・`Process`（工程）・`Join`（結合）・
+  `列 <- 元`（列の由来）・加工の種類・`note:`（意図）・`expr:`（任意の式）を持つ。
+  解析の結果は `Diagram.lineages`（`Lineage` が無い文書ではキーを作らない）。
+  `exportToAirDML` で書き出せる（往復）。仕様は `SPECIFICATION.md` の 2.6。
+- **`lintLineages`**: `Lineage` の検査（12種類。順序の輪・作られる表への矢印・
+  意図の書き漏れなど）。`code`・重さ（error／warning）・Lineage・工程・列を返す。
+- 型 `Lineage`・`LineageProcess`・`LineageJoin`・`LineageColumn` ほかを公開。
+
+### Changed
+- 字句に `<-`・`->`・`=` を足した。`Lineage` の外に書くと、そのブロックだけが落ち、
+  警告が出る（これまでは `=` で文書全体の解析が失敗していた）。予約語は増やしていない。
+- 2.3.0 より古いパーサーは、`Lineage` を含む文書を読めない。
+
 ## [2.2.0] - 2026-08-27
 
 ### Fixed

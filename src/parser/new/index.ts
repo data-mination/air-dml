@@ -8,7 +8,13 @@
 import { Lexer, LexerError } from './lexer.js';
 import { Parser, ParseError } from './parser.js';
 import { transformAstToDiagram, type TransformOptions } from './transformer.js';
-import type { Diagram, ParseResult } from '../../types/index.js';
+import type {
+  Diagram,
+  ParseResult,
+  Lineage,
+  LineageProcess,
+  LineageSource,
+} from '../../types/index.js';
 
 // Re-export types and classes
 export { Lexer, LexerError } from './lexer.js';
@@ -297,7 +303,119 @@ export function exportToAirDML(diagram: Diagram): string {
     });
   }
 
+  // Lineages (T-002)
+  if (diagram.lineages && diagram.lineages.length > 0) {
+    diagram.lineages.forEach((lineage) => {
+      airDml += formatComments(lineage.leadingComments);
+      airDml += formatLineage(lineage);
+    });
+  }
+
   return airDml.trim();
+}
+
+// ===== Lineage (T-002) =====
+
+function formatLineage(lineage: Lineage): string {
+  let out = `Lineage ${escapeIdentifier(lineage.name)}`;
+  if (lineage.logicalName) {
+    out += ` [alias: "${escapeString(lineage.logicalName)}"]`;
+  }
+  out += ' {\n';
+
+  const sections: string[] = [];
+  if (lineage.note) {
+    sections.push(formatBlockNote('  ', lineage.note));
+  }
+  if (lineage.flow) {
+    let flow = '  Process 0 {\n';
+    lineage.flow.forEach((edge) => {
+      flow += `    ${formatFlowNode(edge.from)} -> ${formatFlowNode(edge.to)}\n`;
+    });
+    flow += '  }\n';
+    sections.push(flow);
+  }
+  lineage.processes.forEach((process) => {
+    sections.push(formatLineageProcess(process));
+  });
+
+  out += sections.join('\n');
+  out += '}\n\n';
+  return out;
+}
+
+function formatFlowNode(node: number | string): string {
+  return typeof node === 'number' ? String(node) : escapeIdentifier(node);
+}
+
+function formatLineageProcess(process: LineageProcess): string {
+  let out = `  Process ${process.no}`;
+  if (process.name) {
+    out += ` ${escapeIdentifier(process.name)}`;
+  }
+  if (process.logicalName) {
+    out += ` [alias: "${escapeString(process.logicalName)}"]`;
+  }
+  out += ' {\n';
+
+  process.joins.forEach((join) => {
+    const attrs: string[] = [];
+    if (join.kind) attrs.push(join.kind);
+    if (join.note) attrs.push(`note: "${escapeString(join.note)}"`);
+    out += `    Join ${escapeIdentifier(join.left)}, ${escapeIdentifier(join.right)}`;
+    if (attrs.length > 0) out += ` [${attrs.join(', ')}]`;
+    if (join.keys.length > 0) {
+      out += ' {\n';
+      join.keys.forEach((key) => {
+        out += `      ${formatColumnRef(key.left)} = ${formatColumnRef(key.right)}\n`;
+      });
+      out += '    }\n';
+    } else {
+      out += '\n';
+    }
+  });
+  if (process.joins.length > 0 && process.columns.length > 0) {
+    out += '\n';
+  }
+
+  process.columns.forEach((column) => {
+    const sources = column.sources.map(formatLineageSource).join(', ');
+    const attrs: string[] = [];
+    if (column.pk) attrs.push('pk');
+    if (column.transform) attrs.push(column.transform);
+    if (column.note) attrs.push(`note: "${escapeString(column.note)}"`);
+    if (column.expr !== undefined) {
+      attrs.push(`expr: \`${escapeBacktick(column.expr)}\``);
+    }
+    out += `    ${escapeIdentifier(column.name)} <- ${sources}`;
+    if (attrs.length > 0) out += ` [${attrs.join(', ')}]`;
+    out += '\n';
+  });
+
+  if (process.note) {
+    out += formatBlockNote('    ', process.note);
+  }
+  out += '  }\n';
+  return out;
+}
+
+function formatColumnRef(ref: { source: string; column: string }): string {
+  return `${escapeIdentifier(ref.source)}.${escapeIdentifier(ref.column)}`;
+}
+
+function formatLineageSource(source: LineageSource): string {
+  switch (source.kind) {
+    case 'column':
+      return formatColumnRef(source);
+    case 'table':
+      return escapeIdentifier(source.source);
+    case 'constant':
+      return `"${escapeString(source.value)}"`;
+  }
+}
+
+function escapeBacktick(str: string): string {
+  return str.replace(/\\/g, '\\\\').replace(/`/g, '\\`');
 }
 
 // ===== Helper Functions =====

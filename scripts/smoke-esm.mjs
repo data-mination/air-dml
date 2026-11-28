@@ -34,6 +34,7 @@ const REQUIRED_EXPORTS = [
   'getDataTypesForDatabase',
   'getMergedDataTypes',
   'DATABASE_TYPES',
+  'lintLineages',
 ];
 
 for (const name of REQUIRED_EXPORTS) {
@@ -71,6 +72,28 @@ const exported = airDml.exportToAirDML(ok.diagram);
 assert.ok(exported.includes('Table users'), 'exportToAirDML の出力が不正です');
 assert.equal(airDml.parseAirDMLSafe(exported).success, true);
 console.log('  ✓ exportToAirDML ラウンドトリップ');
+
+// Lineage（T-002）: 解析・書き出し・検査
+const LINEAGE = [
+  'Table t {',
+  '  id int [pk]',
+  '}',
+  'Lineage t {',
+  '  Process 1 {',
+  '    id <- s.id [pk]',
+  '    Note: "n"',
+  '  }',
+  '}',
+].join('\\n');
+const lin = airDml.parseAirDMLSafe(LINEAGE);
+assert.equal(lin.success, true, 'Lineage を含む文書の解析に失敗しました');
+assert.equal(lin.diagram.lineages[0].processes[0].columns[0].sources[0].source, 's');
+assert.deepEqual(airDml.lintLineages(lin.diagram), []);
+assert.equal(
+  airDml.parseAirDMLSafe(airDml.exportToAirDML(lin.diagram)).diagram.lineages.length,
+  1
+);
+console.log('  ✓ Lineage の解析・書き出し・検査');
 
 // エラークラスが instanceof 判定に使えること
 assert.equal(typeof airDml.ParseError, 'function');

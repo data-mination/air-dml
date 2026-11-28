@@ -67,6 +67,11 @@ export enum TokenType {
   REF_LTGT = 'REF_LTGT',       // <> (many-to-many)
   REF_TILDE = 'REF_TILDE',     // ~ (ai-inferred)
 
+  // Lineage operators (T-002)
+  ARROW_LEFT = 'ARROW_LEFT',   // <- (column derivation)
+  ARROW_RIGHT = 'ARROW_RIGHT', // -> (process order)
+  EQUALS = 'EQUALS',           // = (join key)
+
   // Comments
   LINE_COMMENT = 'LINE_COMMENT',
 

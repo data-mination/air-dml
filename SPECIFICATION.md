@@ -1,8 +1,8 @@
 # AIR-DML仕様書
 ## AI-Ready Data Modeling Language Specification
 
-**バージョン**: 2.1.10
-**最終更新**: 2026-05-10
+**バージョン**: 2.3.0
+**最終更新**: 2026-11-28
 **対象**: AI、開発者、データアーキテクト
 **提供**: データミネーションパートナーズ
 
@@ -31,6 +31,7 @@ AIR-DMLは、データベーススキーマに**ビジネスコンテキスト**
 | **CommonColumns** | Area内の共通カラム定義 | 設計パターンの共有 |
 | **視覚情報** | 座標、色、サイズ | UIレンダリング |
 | **database_type** | 領域ごとのDB種別 | ポリグロット永続化 |
+| **Lineage（リネージ）** | 1つの表がどの表から、どんな加工を経て作られたか | 作られ方と加工の意図の明示 |
 
 本仕様書は、AI言語モデルがAIR-DMLを正確に理解・生成できるように記述されています。
 
@@ -305,6 +306,159 @@ Area "コンテンツ管理" [
 }
 ```
 
+### 2.6 Lineage（リネージ）
+
+`Lineage` は、**1つの表がどの表から、どんな加工を経て作られたか**を書くブロックです（2.3.0〜）。AIR-DML は手続き（SQL）の写しではなく、加工の意味と設計の意図を残す言語なので、`Lineage` でも主役は意図の一文（`Note:`・`note:`）です。式（`expr:`）は任意の補足です。
+
+#### 基本形式
+
+```airdml
+Lineage 作られる表 [alias: "説明"] {
+  Note: "ブロック全体の意図"
+
+  Process 0 {                                   // 加工の順序（工程が1つなら省ける）
+    1 -> 3
+    2 -> 3
+    3 -> 作られる表
+  }
+
+  Process 番号 名前 [alias: "工程の説明"] {
+    Join A, B [結合の種類, note: "結合の意図"] {
+      A.列 = B.列
+    }
+    作られる列 <- 元, 元 [属性, …]
+    Note: "工程の意図"
+  }
+}
+```
+
+| 要素 | 決まり |
+|---|---|
+| `Lineage 作られる表` | トップレベルに置く。名前の書き方は `Table` の名前と同じ。同じ名前の `Lineage` は1つだけ |
+| `Process 0 { … }` | 加工の順序。`番号 -> 番号` を並べる（`1 -> 2 -> 4` と続けてもよい）。最後の工程から作られる表へ矢印を1本書く。元の表は書かない。工程が1つだけなら省いてよく、`1 -> 作られる表` とみなす |
+| `Process 番号 名前` | 番号は1以上の整数。名前は任意で、ほかの工程から結果の列を `名前.列` で参照するときに付ける |
+| `Join A, B [種類]` | `A`・`B` は表の名前か工程の名前。種類は `inner`・`left`・`right`・`full`・`cross`。キーは `A.列 = B.列` を1行に1組。`cross` は `{ }` ごと省ける |
+| `作られる列 <- 元, …` | 元は3通り: `名前.列`（表か工程の列）／`名前`（表全体。行を数えるとき）／`"…"`（固定値）。`.` を含む名前は `"…"` で囲み、`"raw.events".user_id` のように書く |
+| 列の属性 | `pk`（工程の1行を決める列）、加工の種類（下の表から1つまで。書かなければそのまま写す）、`note: "…"`、`` expr: `…` ``（任意の式。検査しない） |
+| `Note:` | ブロック全体と工程に書ける。三連クォート（`'''`）の複数行も使える |
+| 未知の属性 | 読み飛ばす |
+
+| 加工の種類 | 意味 |
+|---|---|
+| `aggregate` | 集計（数える・足すなど） |
+| `cast` | 型を変える・切り詰める |
+| `calc` | 計算 |
+| `function` | 関数を通す |
+| `case` | 条件で値を決める |
+| `coalesce` | NULL を別の値に置き換える |
+| `constant` | 固定値 |
+
+- 予約語は増やしていません。`Lineage`・`Process`・`Join` と、結合・加工の種類の語は、その位置でだけ語として読むので、表や列の名前にも使えます。
+- 記号 `<-`・`->`・`=` は `Lineage` の中でだけ使えます。外に書くと、そのブロックだけが落ち、警告が出ます。
+- 列の型や論理名は `Table` に書き、`Lineage` には書きません。最後の工程の列は、作られる表（`Table`）の列と一致させます。
+- `Lineage` の中の `//` コメントは、書き出しでは残りません。
+- 2.3.0 より古いパーサーは、`Lineage` を含む文書を読めません（`=` で文書全体の解析が失敗します）。
+
+#### 検査（`lintLineages`）
+
+解析とは別の関数 `lintLineages(diagram)` が、構造の誤り（error）と意図の書き漏れ（warning）を返します。
+
+| code | 重さ | 何を知らせるか |
+|---|---|---|
+| `LINEAGE_FLOW_CYCLE` | error | `Process 0` の矢印が輪になっている |
+| `LINEAGE_FLOW_TARGET` | error | 作られる表への矢印が1本でない |
+| `LINEAGE_FLOW_UNKNOWN` | error | 矢印の先や元が、ブロックの無い番号か、作られる表以外の表の名前（作られる表を矢印の左に書いたときも） |
+| `LINEAGE_PROCESS_NOT_IN_FLOW` | error | ある工程が `Process 0` に出てこない |
+| `LINEAGE_FLOW_OMITTED` | error | 工程が2つ以上あるのに `Process 0` が無い |
+| `LINEAGE_DUPLICATE` | error | 同じ名前の `Lineage`、同じ番号の `Process`、同じ名前の工程がある |
+| `LINEAGE_NAME_CONFLICT` | error | 工程の名前が表の名前と同じ |
+| `LINEAGE_FLOW_MISSING` | warning | ある工程がほかの工程の結果を使っているのに、`Process 0` でその工程から辿れない |
+| `LINEAGE_JOIN_KIND_MISSING` | warning | 結合の種類が書かれていない |
+| `LINEAGE_NOTE_MISSING` | warning | 工程・結合・加工の種類がある列に意図（`Note:`／`note:`）が無い |
+| `LINEAGE_TARGET_TABLE_MISSING` | warning | 作られる表と同じ名前の `Table` が無い |
+| `LINEAGE_TARGET_COLUMNS` | warning | 最後の工程の列と、作られる表の列が一致しない |
+
+#### 例
+
+```airdml
+Lineage dwh_impression_fact [alias: "表示の事実を作る"] {
+  Note: "表示1回ごとに、クリックの有無と円の費用を付ける。1行 = 1回の表示のまま変えない"
+
+  Process 1 [alias: "クリックと費用を付ける"] {
+    Join raw_impressions, raw_clicks [left, note: "クリックは表示1回に高々1件。クリックの無い表示も残す"] {
+      raw_impressions.imp_id = raw_clicks.imp_id
+    }
+
+    imp_id      <- raw_impressions.imp_id [pk]
+    served_date <- raw_impressions.served_at [cast, note: "日で集計できるよう、日付に切り詰める"]
+    served_hour <- raw_impressions.served_at [function, note: "時間帯で見られるよう、時だけを取り出す", expr: `hour(raw_impressions.served_at)`]
+    campaign_id <- raw_impressions.campaign_id
+    media_id    <- raw_impressions.media_id
+    device_type <- raw_impressions.device_type
+    cost_yen    <- raw_impressions.cost_micros [calc, note: "百万分の1円の単位を、円に直す", expr: `raw_impressions.cost_micros / 1000000.0`]
+    currency    <- "JPY" [constant, note: "費用はすべて円。通貨の違うデータと混ぜたときに区別できるよう、明示する"]
+    clicked     <- raw_clicks.click_id [case, note: "クリックがあれば1、無ければ0"]
+    Note: "表示に、クリックの有無と円の費用を付ける"
+  }
+}
+```
+
+工程が複数ある例（MART）:
+
+```airdml
+Lineage mart_campaign_daily [alias: "キャンペーン日次成果を作る"] {
+  Note: "日 × キャンペーンの成果をまとめる。表示とコンバージョンは粒度が違うので、それぞれ日 × キャンペーンに揃えてから組み合わせる"
+
+  Process 0 {
+    1 -> 3
+    2 -> 3
+    3 -> mart_campaign_daily
+  }
+
+  Process 1 imp [alias: "表示を日 × キャンペーンごとにまとめる"] {
+    served_date <- dwh_impression_fact.served_date [pk]
+    campaign_id <- dwh_impression_fact.campaign_id [pk]
+    impressions <- dwh_impression_fact             [aggregate, note: "表示の回数（行を数える）"]
+    clicks      <- dwh_impression_fact.clicked     [aggregate, note: "クリックの有無（0/1）を足して回数にする"]
+    cost_yen    <- dwh_impression_fact.cost_yen    [aggregate, note: "その日の費用の合計"]
+    Note: "1回の表示を、日 × キャンペーンに束ねる"
+  }
+
+  Process 2 conv [alias: "コンバージョンを日 × キャンペーンごとにまとめる"] {
+    conv_date   <- raw_conversions.converted_at [pk, cast, note: "日時を日付に切り詰め、表示の日と突き合わせられるようにする"]
+    campaign_id <- raw_conversions.campaign_id  [pk]
+    conversions <- raw_conversions              [aggregate, note: "成果の件数"]
+    revenue_yen <- raw_conversions.revenue_yen  [aggregate, note: "その日の売上の合計"]
+    Note: "コンバージョン1件を、日 × キャンペーンに束ねる"
+  }
+
+  Process 3 [alias: "名前を付け、成果を寄せて仕上げる"] {
+    Join imp, dwh_campaign [inner, note: "キャンペーンの名前・広告主・目的を付ける。両方にあるキャンペーンだけが残る"] {
+      imp.campaign_id = dwh_campaign.campaign_id
+    }
+    Join imp, conv [left, note: "表示のある日 × キャンペーンを残し、コンバージョンを寄せる。表示の無い日のコンバージョンは落ちる"] {
+      imp.served_date = conv.conv_date
+      imp.campaign_id = conv.campaign_id
+    }
+
+    served_date     <- imp.served_date
+    campaign_id     <- imp.campaign_id
+    campaign_name   <- dwh_campaign.campaign_name
+    advertiser_name <- dwh_campaign.advertiser_name
+    objective_name  <- dwh_campaign.objective_name
+    impressions     <- imp.impressions
+    clicks          <- imp.clicks
+    cost_yen        <- imp.cost_yen [function, note: "円未満を四捨五入する", expr: `round(imp.cost_yen, 0)`]
+    conversions     <- conv.conversions [coalesce, note: "コンバージョンの無い日は0件として数える"]
+    revenue_yen     <- conv.revenue_yen [coalesce, note: "コンバージョンの無い日は売上0円として数える"]
+    ctr             <- imp.clicks, imp.impressions [case, note: "表示が0の日は NULL にして、0で割らない",
+                         expr: `CASE WHEN imp.impressions = 0 THEN NULL ELSE round(imp.clicks / imp.impressions, 4) END`]
+    cpa             <- imp.cost_yen, conv.conversions [case, note: "コンバージョンが0件の日は NULL にして、獲得単価を出さない"]
+    Note: "キャンペーンの名前を付け、コンバージョンを寄せて、率と単価を出す"
+  }
+}
+```
+
 ---
 
 ## 3. 完全な例
@@ -421,6 +575,12 @@ Area "コンテンツ管理" [
 - `note`: 領域の説明
 - `CommonColumns`: 領域内共通カラム定義
 
+#### Lineageレベル（完全独自。2.6）
+- `alias`: Lineage・工程の説明
+- `Note`: Lineage・工程の意図
+- 結合: `inner`・`left`・`right`・`full`・`cross`、`note`
+- 列: `pk`、加工の種類（`aggregate`・`cast`・`calc`・`function`・`case`・`coalesce`・`constant`）、`note`、`expr`
+
 ---
 
 ## 5. AI生成時のガイドライン
@@ -480,6 +640,28 @@ Ref: テーブルA.カラム - テーブルB.カラム   // 1対1
 Area "エリア名" [color: "#1976D2"] {
   テーブル1
   テーブル2
+}
+
+// ========================================
+// Lineage定義（オプション。表の作られ方）
+// ========================================
+Lineage 作られる表 [alias: "説明"] {
+  Process 0 {
+    1 -> 2 -> 作られる表         // 加工の順序（工程が1つなら省く）
+  }
+  Process 1 a [alias: "工程の説明"] {
+    Join 表A, 表B [left, note: "結合の意図"] {
+      表A.キー = 表B.キー
+    }
+    列 <- 表A.列 [pk]
+    件数 <- 表A [aggregate, note: "行を数える"]
+    Note: "工程の意図"
+  }
+  Process 2 [alias: "仕上げ"] {
+    列 <- a.列
+    件数 <- a.件数
+    Note: "工程の意図"
+  }
 }
 ```
 
@@ -547,6 +729,7 @@ Ref: subscription_deliveries.subscription_id > subscriptions.id
 
 | バージョン | 日付 | 変更内容 |
 |------------|------|----------|
+| 2.3.0 | 2026-11-28 | `Lineage` ブロック（表の作られ方）と検査 `lintLineages` を追加 |
 | 2.1.10 | 2026-05-10 | ドキュメント整備・仕様書を現バージョンに同期 |
 | 2.1.9 | 2026-04-25 | `values:` / `default:` カラム属性追加、SAP R/3名前空間対応 |
 | 2.1.8 | 2026-04-02 | `hidden` カラム属性追加 |

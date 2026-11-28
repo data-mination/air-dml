@@ -363,13 +363,21 @@ export class Lexer {
         if (this.peek() === '>') {
           this.advance();
           this.addToken(TokenType.REF_LTGT, '<>', start);
+        } else if (this.peek() === '-') {
+          // `<-` (Lineage: column derivation)
+          this.advance();
+          this.addToken(TokenType.ARROW_LEFT, '<-', start);
         } else {
           this.addToken(TokenType.REF_LT, ch, start);
         }
         break;
       case '-':
-        // Check if this is a negative number
-        if (this.isDigit(this.peek())) {
+        if (this.peek() === '>') {
+          // `->` (Lineage: process order)
+          this.advance();
+          this.addToken(TokenType.ARROW_RIGHT, '->', start);
+        } else if (this.isDigit(this.peek())) {
+          // Negative number
           // Put back and let scanNumber handle it
           this.pos--;
           this.column--;
@@ -380,6 +388,10 @@ export class Lexer {
         break;
       case '~':
         this.addToken(TokenType.REF_TILDE, ch, start);
+        break;
+      case '=':
+        // `=` (Lineage: join key). Outside Lineage the parser reports it.
+        this.addToken(TokenType.EQUALS, ch, start);
         break;
       case '#':
         // Color literal: #RRGGBB or #RGB
