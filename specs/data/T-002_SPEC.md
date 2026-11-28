@@ -47,7 +47,7 @@ Lineage <作られる表> [alias: "…"] {
 | `Process 0 { … }` | 加工の順序。`<番号> -> <番号>` を並べる（`1 -> 2 -> 4` のように続けてもよい）。最後の工程から `<作られる表>` へ矢印を1本書く。元の表は書かない。工程が1つだけのときは省いてよく、`1 -> <作られる表>` とみなす |
 | `Process <番号>` | 番号は1以上の整数。`<名前>` は任意で、ほかの工程から結果の列を参照するとき（`imp.campaign_id`）に付ける |
 | `Join <A>, <B> [<種類>]` | `<A>`・`<B>` は表の名前か工程の名前。種類は `inner`・`left`・`right`・`full`・`cross` のどれか。キーは `<A>.<列> = <B>.<列>` を1行に1組 |
-| `<作られる列> <- <元>, …` | `<元>` は3通り。`<名前>.<列>`（表か工程の列）／`<名前>`（表全体。行を数えるとき）／`"…"`（固定値） |
+| `<作られる列> <- <元>, …` | `<元>` は3通り。`<名前>.<列>`（表か工程の列）／`<名前>`（表全体。行を数えるとき）／`"…"`・`'…'`（固定値）。`"…"` の直後に `.` があれば引用符で囲んだ名前として読む（`"raw.events".user_id`）。そのため、引用符の要る名前の表全体（行を数える元）は書けない |
 | 列の属性 | `pk`（工程の1行を決める列）、加工の種類（`aggregate`・`cast`・`calc`・`function`・`case`・`coalesce`・`constant` から**1つまで**。書かなければそのまま写す）、`note: "…"`、`` expr: `…` ``（任意の式。中身は検査しない） |
 | `Note:` | ブロック全体と工程に書ける。三連クォート（`'''`）の複数行も、ほかのブロックと同じく使える |
 | 未知の属性 | ほかのブロックと同じく読み飛ばす（後から属性を足しても、この版のパーサーで読めるようにする） |
@@ -71,7 +71,7 @@ export interface Lineage {
   processes: LineageProcess[];  // 書いた順
   leadingComments?: string[];
 }
-export interface LineageFlowEdge { from: number; to: number | string } // string は作られる表の名前
+export interface LineageFlowEdge { from: number | string; to: number | string } // 数は工程の番号、文字列は表の名前（正しい形では、矢印の右の作られる表だけ）
 export interface LineageProcess {
   no: number;
   name?: string;
@@ -110,6 +110,7 @@ export interface LineageColumn {
 
 - `lineages` があれば、`Area` の後に `Lineage` ブロックとして書き出す。字下げは2つの空白で、付録の形にそろえる。
 - 往復: 付録 A・B を解析 → 書き出し → 解析した結果の `lineages` が、最初に解析した結果と一致する。
+- `Lineage` の前のコメント（`//`）は `leadingComments` として残して書き出す。`Lineage` の中のコメントは残さない。
 
 ### 5. 検査（`lintLineages`）
 
@@ -118,7 +119,7 @@ export interface LineageColumn {
 ```ts
 export function lintLineages(diagram: Diagram): LineageIssue[];
 export interface LineageIssue {
-  code: string;
+  code: LineageIssueCode;  // 下の表の12個の文字列の和の型
   severity: 'error' | 'warning';
   lineage: string;
   process?: number;
@@ -131,18 +132,19 @@ export interface LineageIssue {
 |---|---|---|
 | `LINEAGE_FLOW_CYCLE` | error | `Process 0` の矢印が輪になっている |
 | `LINEAGE_FLOW_TARGET` | error | 作られる表への矢印が1本でない |
-| `LINEAGE_FLOW_UNKNOWN` | error | 矢印の先や元が、`Process` のブロックの無い番号か、作られる表以外の表の名前 |
+| `LINEAGE_FLOW_UNKNOWN` | error | 矢印の先や元が、`Process` のブロックの無い番号か、作られる表以外の表の名前。作られる表を矢印の左に書いたときも |
 | `LINEAGE_PROCESS_NOT_IN_FLOW` | error | `Process 1`〜`n` のどれかが `Process 0` に出てこない |
 | `LINEAGE_FLOW_OMITTED` | error | 工程が2つ以上あるのに `Process 0` が無い |
 | `LINEAGE_DUPLICATE` | error | 同じ名前の `Lineage`、同じ番号の `Process`、同じ名前の工程がある |
 | `LINEAGE_NAME_CONFLICT` | error | 工程の名前が、文書の中の表の名前と同じ |
-| `LINEAGE_FLOW_MISSING` | warning | ある工程がほかの工程の結果を使っているのに、その矢印が `Process 0` に無い |
+| `LINEAGE_FLOW_MISSING` | warning | ある工程がほかの工程の結果を使っているのに、`Process 0` の矢印でその工程から辿れない（途中の工程を経てもよい） |
 | `LINEAGE_JOIN_KIND_MISSING` | warning | 結合の種類が書かれていない |
 | `LINEAGE_NOTE_MISSING` | warning | 加工の種類がある列・工程・結合に `note:`／`Note:` が無い |
 | `LINEAGE_TARGET_TABLE_MISSING` | warning | 作られる表と同じ名前の `Table` が文書に無い |
 | `LINEAGE_TARGET_COLUMNS` | warning | 作られる表への矢印を出す工程の列と、その `Table` の列が一致しない（名前の集合で比べる） |
 
 - 列の型や論理名は `Table` に書き、`Lineage` には書かない。
+- 次の3つは構文の段階で分かるので、解析を止めずに `ParseResult.warnings` に入れ、最初のものを使う: 加工の種類が2つ以上（`LINEAGE_MULTIPLE_TRANSFORM`）、結合の種類が2つ以上（`LINEAGE_MULTIPLE_JOIN_KIND`）、`Process 0` が2つ（`LINEAGE_DUPLICATE_FLOW`）。
 
 ### 6. 文書と版
 
@@ -152,9 +154,10 @@ export interface LineageIssue {
 | `src/lineage/lint.ts`（新規）・`src/index.ts` | 上の5。型と `lintLineages` を入口から公開する |
 | `src/types/index.ts` | 上の3の型 |
 | `tests/lineage.test.ts`（新規） | 下の受入条件のテスト |
+| `scripts/smoke-esm.mjs` | npm に入る実際のパッケージから、`lintLineages` と、`Lineage` の解析・書き出し・検査が使えることを確かめる |
 | `SPECIFICATION.md` | 「2.6 Lineage（リネージ）」を足す。1.2・4章・5.1 のクイックリファレンス・7章の版の履歴（2.3.0）を直す |
 | `README.md`・`CHANGELOG.md` | `Lineage` の短い説明と例、2.3.0 の項 |
-| `package.json` | 版を 2.3.0 にする（足すだけの変更なので、版の真ん中を上げる） |
+| `package.json`・`package-lock.json` | 版を 2.3.0 にする（足すだけの変更なので、版の真ん中を上げる） |
 
 ## 決めたこと（2026-11-28）
 
@@ -167,16 +170,16 @@ export interface LineageIssue {
 
 ## 受入条件
 
-- [ ] 付録 A・B を `parseAirDMLSafe` に通すと `success` が真で `warnings` が無く、`diagram.lineages` が `tests/lineage.test.ts` の期待値と一致する。
-- [ ] 付録 A・B を解析 → `exportToAirDML` → 解析した `lineages` が、最初の解析の結果と一致する（テストがある）。
-- [ ] `Lineage` を含まない文書の解析の結果に、`lineages` のキーが無い（テストがある）。
-- [ ] `tokens.ts` の `KEYWORDS` に語を足していない。`lineage`・`process`・`join`・`left`・`cast` などを表や列の名前に使った文書が解析でき、表と列が今までどおり取れる（テストがある）。
-- [ ] `Lineage` の中に構文の誤りがある文書で、その `Lineage` だけが結果から落ち、前後の `Table`・`Ref` は取れ、`warnings` に誤りの位置が入る（テストがある）。
-- [ ] 上の5の code のそれぞれについて、その code だけを出すテストがあり、付録 A・B は `lintLineages` で何も出ない。
-- [ ] 既存のテストファイルの既存のケースを、書き換えも削除もしていない。
-- [ ] `package.json` の `dependencies` が空のまま（ゼロ依存）。版は 2.3.0。
-- [ ] `SPECIFICATION.md` に「2.6 Lineage」があり、付録 A・B と同じ例が載っている。7章に 2.3.0 がある。`CHANGELOG.md` に 2.3.0 がある。
-- [ ] 「決めたこと」の2の振る舞い（`Lineage` の外の `=`）を確かめるテストがある。
+- [x] 付録 A・B を `parseAirDMLSafe` に通すと `success` が真で `warnings` が無く、`diagram.lineages` が `tests/lineage.test.ts` の期待値と一致する。
+- [x] 付録 A・B を解析 → `exportToAirDML` → 解析した `lineages` が、最初の解析の結果と一致する（テストがある）。
+- [x] `Lineage` を含まない文書の解析の結果に、`lineages` のキーが無い（テストがある）。
+- [x] `tokens.ts` の `KEYWORDS` に語を足していない。`lineage`・`process`・`join`・`left`・`cast` などを表や列の名前に使った文書が解析でき、表と列が今までどおり取れる（テストがある）。
+- [x] `Lineage` の中に構文の誤りがある文書で、その `Lineage` だけが結果から落ち、前後の `Table`・`Ref` は取れ、`warnings` に誤りの位置が入る（テストがある）。
+- [x] 上の5の code のそれぞれについて、その code だけを出すテストがあり、付録 A・B は `lintLineages` で何も出ない。
+- [x] 既存のテストファイルの既存のケースを、書き換えも削除もしていない。
+- [x] `package.json` の `dependencies` が空のまま（ゼロ依存）。版は 2.3.0。
+- [x] `SPECIFICATION.md` に「2.6 Lineage」があり、付録 A・B と同じ例が載っている。7章に 2.3.0 がある。`CHANGELOG.md` に 2.3.0 がある。
+- [x] 「決めたこと」の2の振る舞い（`Lineage` の外の `=`）を確かめるテストがある。
 
 ## 影響範囲
 
@@ -266,13 +269,20 @@ Lineage dwh_impression_fact [alias: "表示の事実を作る"] {
 }
 ```
 
-テストでは、付録 A・B の `Lineage` に、作られる表と元の表の `Table` を添えた文書を使う（`LINEAGE_TARGET_*` を出さないため）。
+テストでは、付録 A・B の `Lineage` に、作られる表（`mart_campaign_daily`・`dwh_impression_fact`）の `Table` を添えた文書を使う（`LINEAGE_TARGET_*` を出さないため）。
 
 ## 確認の記録
 
-（実装の後に書く）
+- 2026-11-28 型チェック（`tsc --noEmit`）は終了コード0。
+- 2026-11-28 vitest は177件合格（既存の143件はそのまま、新しい `tests/lineage.test.ts` が34件）。`npm run build` 成功。
+- 2026-11-28 `npm run test:esm` 成功。npm に入る実際のパッケージを Node ESM から import し、`lintLineages` と、`Lineage` の解析・書き出し・検査が動いた。
+- 2026-11-28 `npm pack --dry-run` に入るファイルは47個。`main` の43個に `dist/lineage/lint.*` の4個が足されただけ。
+- 2026-11-28 `SPECIFICATION.md` の 2.6 と README の `Lineage` の例を、ビルドした成果物で解析し、どれも警告なしで読めた。
 
 ## メモ・判断の記録
 
 - 2026-11-28 文法は、たたき台（4版）で語と形を決めた: `Process 0` に矢印で順序を書く（mermaid に倣う）、番号は整数だけ、工程の参照は名前で、`Process 0` に作られる表を書く、結合の種類に `right`・`full` も持つ。
 - たたき台からの直し: 付録の `expr:` の中の別名 `i.` を、工程・表の名前にそろえた（`expr:` は検査しないが、読み手が迷わないように）。工程2・3に `Note:` を足した（`LINEAGE_NOTE_MISSING` を付録で出さないため）。
+- 2026-11-28 実装で決めた細部: `Process 0` の矢印の左に表の名前を書いた誤りも型で受けて検査で知らせるため、`LineageFlowEdge.from` を `number | string` にした。工程の中の行は次の記号で見分ける（`<-` が続けば列、`名前 ,` が続く `Join` は結合、`:` が続く `Note` は意図）。
+- 2026-11-28 「決めたこと」の2で、`Lineage` の外の `=` などが、既存の構文の誤り（例: `default = 1` は「`:` が必要」）になるときは、既存の誤りのメッセージのまま、そのブロックだけを落とす。既存の読み取りが黙って読み飛ばす位置にあるときは、読み終えた後に記号を見つけて「Lineage ブロックの中でだけ使えます」と知らせて落とす。
+- 既存の不具合（このチケットでは直さない）: 解析の警告の位置が `[4:3] [4:3] …` と二重に出る（`ParseError` のメッセージが位置を含み、警告をまとめる側がもう一度足している）。別のチケットにする。
