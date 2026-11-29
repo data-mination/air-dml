@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-11-29
+
+### Added
+- **`parseAirDMLFiles(files, options?)`**: 複数の .aml ファイルを、`Project` の名前が
+  同じものだけ1つの `Diagram` にまとめて読む。構文は足していない。
+  `files` は `{ name, text }` の並び（並びの順がファイルの順）。返す形は `ParseResult`。
+  - 表はファイルの順に並べる。同じ名前の表が2つのファイルにあれば誤り。
+  - `Ref`・`Area`・`Lineage` は、別のファイルの表を指せる（`Lineage` だけのファイルも置ける）。
+  - 同じ名前の `Area` は1つに合わせ、表と `CommonColumns` をファイルの順に足す。
+    属性の食い違いは、先に書いたものを使って警告する。`Project` の `database_type`・`Note` も同じ。
+  - `Project` の無いファイル・名前の違うファイルは合わせず、警告にする。
+    `options.project` を省いて名前が2つ以上あれば誤り。
+  - 誤りと警告は、ファイルの名前で始まる。
+- 型 `AirDMLFile`・`ParseAirDMLFilesOptions` を公開。
+
+### Documentation
+- `SPECIFICATION.md` に 2.7「複数のファイル」を書いた（合わせ方・誤りと警告・分け方の例）。
+
 ## [2.3.1] - 2026-11-28
 
 ### Fixed
