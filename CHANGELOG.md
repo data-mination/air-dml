@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     属性の食い違いは、先に書いたものを使って警告する。`Project` の `database_type`・`Note` も同じ。
   - `Project` の無いファイル・名前の違うファイルは合わせず、警告にする。
     `options.project` を省いて名前が2つ以上あれば誤り。
-  - 誤りと警告は、ファイルの名前で始まる。
+  - 警告と、読めないファイルの誤りは、ファイルの名前で始まる。同じ名前の表の誤りと `Project` の誤りは、本文にファイルの名前を含む。
 - 型 `AirDMLFile`・`ParseAirDMLFilesOptions` を公開。
 
 ### Documentation

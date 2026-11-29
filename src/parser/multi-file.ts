@@ -55,7 +55,9 @@ interface MergedArea {
  *
  * @param files - files in order (the order of tables, Area members, etc.)
  * @param options - `project`: the Project name to combine; `diagramId`
- * @returns ParseResult. Errors and warnings start with the file name.
+ * @returns ParseResult. Warnings, and errors for a file that cannot be read,
+ *   start with the file name. Errors for tables of the same name and for
+ *   `Project` names list the file names in the message.
  */
 export function parseAirDMLFiles(
   files: readonly AirDMLFile[],

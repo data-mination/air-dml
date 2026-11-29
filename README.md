@@ -334,7 +334,9 @@ How files are combined:
 - **`Project`** `database_type` and `Note`: the earlier one is used, with a
   warning when they differ.
 - Files without `Project`, or with another `Project` name, are left out with a
-  warning. Errors and warnings start with the file name.
+  warning. Warnings, and errors for a file that cannot be read, start with the
+  file name. Errors for tables of the same name and for `Project` names list
+  the file names in the message.
 
 Choosing which files to pass (for example, every `.aml` in a folder in name
 order) is up to the application. See
