@@ -12,6 +12,7 @@ export {
   ParseError,
   LexerError,
 } from './parser/index.js';
+export { parseAirDMLFiles } from './parser/multi-file.js';
 export {
   getDataTypesForDatabase,
   getMergedDataTypes,
@@ -29,6 +30,8 @@ export type {
   Cardinality,
   Position,
   ParseResult,
+  AirDMLFile,
+  ParseAirDMLFilesOptions,
   Lineage,
   LineageFlowEdge,
   LineageProcess,

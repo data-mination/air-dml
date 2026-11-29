@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-11-29
+
+### Added
+- **`parseAirDMLFiles(files, options?)`**: 複数の .aml ファイルを、ファイル名の接頭辞が
+  同じものだけ1つの `Diagram` にまとめて読む。構文は足していない。
+  `files` は `{ name, text }` の並び（並びの順がファイルの順）。返す形は `ParseResult`。
+  - 接頭辞は、ファイル名（最後の `/` か `\` より後ろ）の最初の `.` より前の部分
+    （`sales.customers.aml`・`sales.aml` はどちらも `sales`）。大文字と小文字を区別する。
+  - `options.project` を指定したら、接頭辞がそれと同じファイルだけを読む。接頭辞の違うファイルは
+    読まずに、警告にする。省いたら、すべてのファイルの接頭辞が同じでなければ誤り。
+  - `Project` を書いていないファイルも合わせる。`Diagram` の `project` は、最初に `Project` を
+    書いたファイルの名前（どこにも無ければ接頭辞）。`Project` の名前が接頭辞と違えば警告にする。
+  - 表はファイルの順に並べる。同じ名前の表が2つのファイルにあれば誤り。
+  - `Ref`・`Area`・`Lineage` は、別のファイルの表を指せる（`Lineage` だけのファイルも置ける）。
+  - 同じ名前の `Area` は1つに合わせ、表と `CommonColumns` をファイルの順に足す。
+    属性の食い違いは、先に書いたものを使って警告する。`Project` の `database_type`・`Note` も同じ。
+  - 警告と、読めないファイルの誤りは、ファイルの名前で始まる（ファイルが1つのときも）。
+    同じ名前の表の誤りと接頭辞の誤りは、本文にファイルの名前を含む。
+- 型 `AirDMLFile`・`ParseAirDMLFilesOptions` を公開。
+
+### Documentation
+- `SPECIFICATION.md` に 2.7「複数のファイル」を書いた（ファイル名の付け方・合わせ方・誤りと警告・分け方の例）。
+
 ## [2.3.1] - 2026-11-28
 
 ### Fixed

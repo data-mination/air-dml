@@ -291,6 +291,71 @@ if (result.success) {
 > Use `parseAirDML` when a parse failure is a programming error and you want it
 > to throw; use `parseAirDMLSafe` when you want to inspect and report the failure.
 
+### `parseAirDMLFiles(files: AirDMLFile[], options?: ParseAirDMLFilesOptions): ParseResult`
+
+*v2.4.0+.* Read several `.aml` files as one model. Files whose names have the
+same **prefix** are combined into one `Diagram`; no syntax is added, so every
+file is still a plain AIR-DML document. A large model can be split by business
+domain, by kind of data, or with its `Lineage` blocks in separate files.
+
+The prefix is the part of the file name (after the last `/` or `\`) before its
+first `.`: `sales.aml`, `sales.customers.aml` and `models/v1.0/sales.raw.aml`
+all have the prefix `sales`; `pipeline.aml` has `pipeline`. Prefixes are
+compared as written (case-sensitive). Because files are chosen by name, they
+are chosen before they are read.
+
+**Parameters:**
+- `files` - `{ name: string; text: string }[]`. `name` is the file name (a path
+  is fine); it is also shown in errors and warnings. The order of the array is
+  the order of the files.
+- `options.project` - the prefix to combine. Only the files with this prefix
+  are read; files with another prefix are not read (a broken file there does
+  not fail the call) and are reported with a warning. When omitted, every file
+  must have the same prefix.
+- `options.diagramId` - optional diagram ID
+
+**Returns:** `ParseResult` — `{ success, diagram?, error?, warnings? }`
+
+```typescript
+import { parseAirDMLFiles, lintLineages } from 'air-dml';
+
+const result = parseAirDMLFiles([
+  { name: 'sales.customers.aml', text: customersText }, // Project "sales" + tables
+  { name: 'sales.orders.aml', text: ordersText },       // Ref to a table in sales.customers.aml
+  { name: 'sales.lineage.aml', text: lineageText },     // Lineage only (no Project needed)
+]);
+
+if (result.success && result.diagram) {
+  console.log(result.diagram.project); // 'sales'
+  console.log(result.diagram.tables.map((t) => t.name));
+  console.log(lintLineages(result.diagram)); // works on the combined diagram
+} else {
+  console.error(result.error); // e.g. "sales.orders.aml: ..."
+}
+```
+
+How files are combined:
+- **`Project`** may be written in just one file; files without `Project` are
+  combined too. The diagram's `project` is the name in the first file that
+  writes `Project`, or the prefix when no file does. A `Project` name that
+  differs from the prefix gives a warning (the file is still combined).
+  `database_type` and `Note`: the earlier one is used, with a warning when they
+  differ.
+- **Tables** keep the file order. The same table name in two files is an error.
+- **`Ref` and `Lineage`** are resolved after all tables are combined, so they may
+  point to tables in other files. A file may hold only `Lineage` blocks.
+- **`Area`** blocks with the same name in different files become one `Area`:
+  tables and `CommonColumns` are added in file order (the earlier column wins on
+  the same name). When attributes differ, the earlier one is used with a
+  warning.
+- Warnings, and errors for a chosen file that cannot be read, start with the
+  file name (also when there is only one file). Errors for tables of the same
+  name and for prefixes list the file names in the message.
+
+Choosing which files to pass (for example, every `.aml` in a folder in name
+order) is up to the application. See
+[SPECIFICATION.md 2.7](./SPECIFICATION.md#27-複数のファイル) for the details.
+
 ### `ParseError` / `LexerError`
 
 Error classes thrown by `parseAirDML` and reported by `parseAirDMLSafe`.
@@ -436,10 +501,15 @@ interface Area {
 | **Visual layout** | Coordinates, colors, and sizes for diagram rendering |
 | **Multi-DB** | Area-level database type (polyglot persistence) |
 | **Lineage** | How a table is built: process order, joins, column sources, and the intent of each transformation |
+| **Multiple files** | Split a large model into several files and read them as one model by the file name prefix |
 | **AI-optimized** | LLM-friendly syntax designed for generation and interpretation |
 | **Zero dependencies** | Independent recursive descent parser |
 
 ## Changelog
+
+### v2.4.0 (2026-11)
+- Added `parseAirDMLFiles` to read several files as one model, chosen by the file name prefix (`sales.*.aml`)
+- `Ref`, `Area` and `Lineage` may point to tables in other files; same-named `Area` blocks are combined
 
 ### v2.3.0 (2026-11)
 - Added the `Lineage` block (how a table is built) to parsing and `exportToAirDML`
