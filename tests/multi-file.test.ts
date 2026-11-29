@@ -1,5 +1,5 @@
 /**
- * Several files combined by the Project name (T-006)
+ * Several files combined by the file name prefix (T-006)
  */
 
 import { readFileSync } from 'node:fs';
@@ -125,10 +125,13 @@ Lineage mart_sales [alias: "顧客別売上を作る"] {
 }
 `;
 
+/** Text the lexer cannot read (an unterminated string) */
+const BROKEN = 'Table t {\n  a int [note: "open\n';
+
 describe('parseAirDMLFiles: entry point', () => {
   it('is exported from the package entry with its types', () => {
     expect(typeof airDml.parseAirDMLFiles).toBe('function');
-    const files: AirDMLFile[] = [{ name: 'a.aml', text: PROJECT }];
+    const files: AirDMLFile[] = [{ name: 'Sales.aml', text: PROJECT }];
     const options: ParseAirDMLFilesOptions = { project: 'Sales', diagramId: 'x' };
     const result = parseAirDMLFiles(files, options);
     expect(result.success).toBe(true);
@@ -139,12 +142,13 @@ describe('parseAirDMLFiles: entry point', () => {
 describe('parseAirDMLFiles: a model split into files', () => {
   const single = PROJECT + CUSTOMERS + ORDERS + MART + REF + AREA_CORE_SINGLE + AREA_MART + LINEAGE;
   const files: AirDMLFile[] = [
-    { name: 'customers.aml', text: PROJECT + CUSTOMERS + AREA_CORE_1 },
-    // Ref and Area point to customers in another file
-    { name: 'orders.aml', text: PROJECT + ORDERS + REF + AREA_CORE_2 },
-    { name: 'mart.aml', text: PROJECT + MART + AREA_MART },
-    // Lineage only: the built table and the source tables are in other files
-    { name: 'lineage.aml', text: PROJECT + LINEAGE },
+    { name: 'Sales.customers.aml', text: PROJECT + CUSTOMERS + AREA_CORE_1 },
+    // Ref and Area point to customers in another file; no Project here
+    { name: 'Sales.orders.aml', text: ORDERS + REF + AREA_CORE_2 },
+    { name: 'Sales.mart.aml', text: PROJECT + MART + AREA_MART },
+    // Lineage only, without Project: the built table and the source tables
+    // are in other files
+    { name: 'Sales.lineage.aml', text: LINEAGE },
   ];
 
   it('gives the same tables, Ref, Area and Lineage as one file', () => {
@@ -175,25 +179,178 @@ describe('parseAirDMLFiles: a model split into files', () => {
   });
 });
 
+describe('parseAirDMLFiles: choosing files by the file name prefix', () => {
+  it('reads only the files of options.project; other files are not read', () => {
+    const result = parseAirDMLFiles(
+      [
+        { name: 'Sales.customers.aml', text: PROJECT + CUSTOMERS },
+        // Not read, so its lexer error does not fail the call
+        { name: 'other.broken.aml', text: BROKEN },
+        { name: 'Sales.orders.aml', text: ORDERS },
+      ],
+      { project: 'Sales' }
+    );
+    expect(result.success).toBe(true);
+    expect(result.diagram!.tables.map((t) => t.name)).toEqual([
+      'customers',
+      'orders',
+    ]);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings![0].startsWith('other.broken.aml: ')).toBe(true);
+    expect(result.warnings![0]).toContain('"other"');
+    expect(result.warnings![0]).toContain('"Sales"');
+  });
+
+  it('compares the prefix with upper and lower case as written', () => {
+    const result = parseAirDMLFiles(
+      [
+        { name: 'Sales.aml', text: PROJECT + CUSTOMERS },
+        { name: 'sales.orders.aml', text: ORDERS },
+      ],
+      { project: 'Sales' }
+    );
+    expect(result.success).toBe(true);
+    expect(result.diagram!.tables.map((t) => t.name)).toEqual(['customers']);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings![0].startsWith('sales.orders.aml: ')).toBe(true);
+  });
+
+  it('fails when options.project is omitted and there are two prefixes', () => {
+    const result = parseAirDMLFiles([
+      { name: 'Sales.a.aml', text: PROJECT + CUSTOMERS },
+      { name: 'Other.b.aml', text: ORDERS },
+    ]);
+    expect(result.success).toBe(false);
+    expect(result.diagram).toBeUndefined();
+    expect(result.error).toContain('"Sales"');
+    expect(result.error).toContain('"Other"');
+    expect(result.error).toContain('Sales.a.aml');
+    expect(result.error).toContain('Other.b.aml');
+  });
+
+  it('fails when no file has the prefix of options.project', () => {
+    const result = parseAirDMLFiles([{ name: 'Sales.aml', text: PROJECT }], {
+      project: 'Missing',
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('"Missing"');
+    expect(result.error).toContain('"Sales"');
+    expect(result.error).toContain('Sales.aml');
+  });
+
+  it('fails when there is no file', () => {
+    expect(parseAirDMLFiles([]).success).toBe(false);
+    expect(parseAirDMLFiles([], { project: 'Sales' }).success).toBe(false);
+  });
+
+  it('uses the file name after the last / or \\ of a path', () => {
+    const result = parseAirDMLFiles([
+      { name: 'models/v1.0/Sales.customers.aml', text: PROJECT + CUSTOMERS },
+      { name: 'C:\\models\\v2.x\\Sales.aml', text: ORDERS },
+      { name: 'Sales', text: MART },
+    ]);
+    expect(result.success).toBe(true);
+    expect(result.warnings).toBeUndefined();
+    expect(result.diagram!.tables.map((t) => t.name)).toEqual([
+      'customers',
+      'orders',
+      'mart_sales',
+    ]);
+  });
+});
+
+describe('parseAirDMLFiles: Project', () => {
+  it('combines files without Project; the first written Project gives the name', () => {
+    const result = parseAirDMLFiles([
+      { name: 'Sales.a.aml', text: CUSTOMERS },
+      { name: 'Sales.b.aml', text: PROJECT + ORDERS },
+      { name: 'Sales.c.aml', text: MART },
+    ]);
+    expect(result.success).toBe(true);
+    expect(result.warnings).toBeUndefined();
+    expect(result.diagram!.project).toBe('Sales');
+    expect(result.diagram!.name).toBe('Sales');
+    expect(result.diagram!.note).toBe('sales model');
+    expect(result.diagram!.tables.map((t) => t.name)).toEqual([
+      'customers',
+      'orders',
+      'mart_sales',
+    ]);
+  });
+
+  it('uses the prefix as the Project name when no file writes Project', () => {
+    const result = parseAirDMLFiles([
+      { name: 'shop.core.aml', text: CUSTOMERS },
+      { name: 'shop.aml', text: ORDERS },
+    ]);
+    expect(result.success).toBe(true);
+    expect(result.warnings).toBeUndefined();
+    expect(result.diagram!.project).toBe('shop');
+    expect(result.diagram!.name).toBe('shop');
+    // The default database type, as parseAirDMLSafe without Project
+    expect(result.diagram!.database).toBe(parseAirDMLSafe(CUSTOMERS).diagram!.database);
+  });
+
+  it('warns, with the file name, when Project differs from the prefix, and still combines', () => {
+    const result = parseAirDMLFiles([
+      { name: 'shop.raw.aml', text: 'Project "Store" {}\n' + CUSTOMERS },
+      { name: 'shop.mart.aml', text: 'Project "shop" {}\n' + ORDERS },
+    ]);
+    expect(result.success).toBe(true);
+    expect(result.diagram!.tables.map((t) => t.name)).toEqual([
+      'customers',
+      'orders',
+    ]);
+    // The first file that writes Project gives the name
+    expect(result.diagram!.project).toBe('Store');
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings![0].startsWith('shop.raw.aml: ')).toBe(true);
+    expect(result.warnings![0]).toContain('"Store"');
+    expect(result.warnings![0]).toContain('"shop"');
+  });
+
+  it('warns when database_type or Note differ, and uses the earlier one', () => {
+    const result = parseAirDMLFiles([
+      { name: 'Sales.a.aml', text: 'Project "Sales" {\n  database_type: "PostgreSQL"\n}\n' },
+      {
+        name: 'Sales.b.aml',
+        text: 'Project "Sales" {\n  database_type: "MySQL"\n  Note: "later note"\n}\n',
+      },
+      { name: 'Sales.c.aml', text: 'Project "Sales" {\n  Note: "other note"\n}\n' },
+    ]);
+    expect(result.success).toBe(true);
+    expect(result.diagram!.database).toBe('PostgreSQL');
+    // Note written first in Sales.b.aml
+    expect(result.diagram!.note).toBe('later note');
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings![0].startsWith('Sales.b.aml: ')).toBe(true);
+    expect(result.warnings![0]).toContain('database_type');
+    expect(result.warnings![0]).toContain('Sales.a.aml');
+    expect(result.warnings![1].startsWith('Sales.c.aml: ')).toBe(true);
+    expect(result.warnings![1]).toContain('Note');
+    expect(result.warnings![1]).toContain('Sales.b.aml');
+  });
+});
+
 describe('parseAirDMLFiles: tables', () => {
   it('fails when two files have a table of the same name', () => {
     const result = parseAirDMLFiles([
-      { name: 'a.aml', text: PROJECT + CUSTOMERS },
-      { name: 'b.aml', text: PROJECT + ORDERS },
-      { name: 'c.aml', text: PROJECT + CUSTOMERS },
+      { name: 'Sales.a.aml', text: PROJECT + CUSTOMERS },
+      { name: 'Sales.b.aml', text: ORDERS },
+      { name: 'Sales.c.aml', text: CUSTOMERS },
     ]);
     expect(result.success).toBe(false);
     expect(result.diagram).toBeUndefined();
     expect(result.error).toContain('customers');
-    expect(result.error).toContain('a.aml');
-    expect(result.error).toContain('c.aml');
-    expect(result.error).not.toContain('b.aml');
+    expect(result.error).toContain('Sales.a.aml');
+    expect(result.error).toContain('Sales.c.aml');
+    expect(result.error).not.toContain('Sales.b.aml');
   });
 
   it('keeps the tables in file order and in written order', () => {
     const result = parseAirDMLFiles([
-      { name: 'b.aml', text: PROJECT + ORDERS + MART },
-      { name: 'a.aml', text: PROJECT + CUSTOMERS },
+      { name: 'Sales.b.aml', text: PROJECT + ORDERS + MART },
+      { name: 'Sales.a.aml', text: CUSTOMERS },
     ]);
     expect(result.diagram!.tables.map((t) => t.name)).toEqual([
       'orders',
@@ -206,8 +363,8 @@ describe('parseAirDMLFiles: tables', () => {
 describe('parseAirDMLFiles: Area', () => {
   it('combines Areas of the same name, tables in file order', () => {
     const result = parseAirDMLFiles([
-      { name: 'a.aml', text: PROJECT + CUSTOMERS + AREA_CORE_1 },
-      { name: 'b.aml', text: PROJECT + ORDERS + AREA_CORE_2 },
+      { name: 'Sales.a.aml', text: PROJECT + CUSTOMERS + AREA_CORE_1 },
+      { name: 'Sales.b.aml', text: ORDERS + AREA_CORE_2 },
     ]);
     expect(result.success).toBe(true);
     expect(result.warnings).toBeUndefined();
@@ -226,7 +383,7 @@ describe('parseAirDMLFiles: Area', () => {
   it('warns with the file names when attributes differ, and uses the earlier one', () => {
     const result = parseAirDMLFiles([
       {
-        name: 'a.aml',
+        name: 'Sales.a.aml',
         text:
           PROJECT +
           CUSTOMERS +
@@ -236,9 +393,8 @@ describe('parseAirDMLFiles: Area', () => {
 }`,
       },
       {
-        name: 'b.aml',
+        name: 'Sales.b.aml',
         text:
-          PROJECT +
           ORDERS +
           `Area "core" [color: "#222222", width: 300, height: 200] {
   orders
@@ -258,22 +414,21 @@ describe('parseAirDMLFiles: Area', () => {
 
     expect(result.warnings).toHaveLength(2);
     const [color, note] = result.warnings!;
-    expect(color.startsWith('b.aml: ')).toBe(true);
+    expect(color.startsWith('Sales.b.aml: ')).toBe(true);
     expect(color).toContain('"core"');
     expect(color).toContain('color');
-    expect(color).toContain('a.aml');
-    expect(note.startsWith('b.aml: ')).toBe(true);
+    expect(color).toContain('Sales.a.aml');
+    expect(note.startsWith('Sales.b.aml: ')).toBe(true);
     expect(note).toContain('Note');
-    expect(note).toContain('a.aml');
+    expect(note).toContain('Sales.a.aml');
   });
 
   it('takes every same-named Area of a later file into the earlier one', () => {
     const result = parseAirDMLFiles([
-      { name: 'a.aml', text: PROJECT + CUSTOMERS + 'Area "core" {\n  customers\n}\n' },
+      { name: 'Sales.a.aml', text: PROJECT + CUSTOMERS + 'Area "core" {\n  customers\n}\n' },
       {
-        name: 'b.aml',
+        name: 'Sales.b.aml',
         text:
-          PROJECT +
           ORDERS +
           MART +
           'Area "core" [color: "#111111"] {\n  orders\n}\nArea "core" [color: "#222222"] {\n  mart_sales\n}\n',
@@ -288,13 +443,13 @@ describe('parseAirDMLFiles: Area', () => {
     ]);
     expect(areas[0].color).toBe('#111111');
     expect(result.warnings).toHaveLength(1);
-    expect(result.warnings![0]).toMatch(/^b\.aml: Area "core" の color /);
+    expect(result.warnings![0]).toMatch(/^Sales\.b\.aml: Area "core" の color /);
   });
 
   it('uses the earlier CommonColumns column of the same name', () => {
     const result = parseAirDMLFiles([
       {
-        name: 'a.aml',
+        name: 'Sales.a.aml',
         text: PROJECT + `Area "core" {
   CommonColumns: [
     created_at timestamp [not null]
@@ -302,8 +457,8 @@ describe('parseAirDMLFiles: Area', () => {
 }`,
       },
       {
-        name: 'b.aml',
-        text: PROJECT + `Area "core" {
+        name: 'Sales.b.aml',
+        text: `Area "core" {
   CommonColumns: [
     created_at date
     deleted_at timestamp
@@ -319,122 +474,45 @@ describe('parseAirDMLFiles: Area', () => {
   });
 });
 
-describe('parseAirDMLFiles: Project', () => {
-  it('leaves out files of another Project or without Project, with a warning', () => {
-    const result = parseAirDMLFiles(
-      [
-        { name: 'a.aml', text: PROJECT + CUSTOMERS },
-        { name: 'other.aml', text: 'Project "Other" {}\n' + ORDERS },
-        { name: 'none.aml', text: MART },
-      ],
-      { project: 'Sales' }
-    );
-    expect(result.success).toBe(true);
-    expect(result.diagram!.tables.map((t) => t.name)).toEqual(['customers']);
-    expect(result.warnings).toHaveLength(2);
-    expect(result.warnings![0].startsWith('other.aml: ')).toBe(true);
-    expect(result.warnings![0]).toContain('"Other"');
-    expect(result.warnings![1].startsWith('none.aml: ')).toBe(true);
-  });
-
-  it('leaves out a file without Project even when options.project is omitted', () => {
-    const result = parseAirDMLFiles([
-      { name: 'a.aml', text: PROJECT + CUSTOMERS },
-      { name: 'none.aml', text: MART },
-    ]);
-    expect(result.success).toBe(true);
-    expect(result.diagram!.project).toBe('Sales');
-    expect(result.diagram!.tables.map((t) => t.name)).toEqual(['customers']);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings![0].startsWith('none.aml: ')).toBe(true);
-  });
-
-  it('fails when options.project is omitted and there are two names', () => {
-    const result = parseAirDMLFiles([
-      { name: 'a.aml', text: PROJECT + CUSTOMERS },
-      { name: 'b.aml', text: 'Project "Other" {}\n' + ORDERS },
-    ]);
-    expect(result.success).toBe(false);
-    expect(result.diagram).toBeUndefined();
-    expect(result.error).toContain('"Sales"');
-    expect(result.error).toContain('"Other"');
-    expect(result.error).toContain('a.aml');
-    expect(result.error).toContain('b.aml');
-  });
-
-  it('fails when no file has Project', () => {
-    const result = parseAirDMLFiles([{ name: 'none.aml', text: MART }]);
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('Project');
-    expect(parseAirDMLFiles([]).success).toBe(false);
-  });
-
-  it('fails when no file has the Project of options.project', () => {
-    const result = parseAirDMLFiles([{ name: 'a.aml', text: PROJECT }], {
-      project: 'Missing',
-    });
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('"Missing"');
-    expect(result.error).toContain('"Sales"');
-  });
-
-  it('warns when database_type or Note differ, and uses the earlier one', () => {
-    const result = parseAirDMLFiles([
-      { name: 'a.aml', text: 'Project "Sales" {\n  database_type: "PostgreSQL"\n}\n' },
-      {
-        name: 'b.aml',
-        text: 'Project "Sales" {\n  database_type: "MySQL"\n  Note: "later note"\n}\n',
-      },
-      { name: 'c.aml', text: 'Project "Sales" {\n  Note: "other note"\n}\n' },
-    ]);
-    expect(result.success).toBe(true);
-    expect(result.diagram!.database).toBe('PostgreSQL');
-    // Note written first in b.aml
-    expect(result.diagram!.note).toBe('later note');
-    expect(result.warnings).toHaveLength(2);
-    expect(result.warnings![0].startsWith('b.aml: ')).toBe(true);
-    expect(result.warnings![0]).toContain('database_type');
-    expect(result.warnings![0]).toContain('a.aml');
-    expect(result.warnings![1].startsWith('c.aml: ')).toBe(true);
-    expect(result.warnings![1]).toContain('Note');
-    expect(result.warnings![1]).toContain('b.aml');
-  });
-});
-
 describe('parseAirDMLFiles: errors and warnings of each file', () => {
   it('puts the file name before a parse warning, with the position once', () => {
     const text = PROJECT + CUSTOMERS + 'Table broken {\n  a <- b\n}\n';
     const result = parseAirDMLFiles([
-      { name: 'a.aml', text: PROJECT },
-      { name: 'b.aml', text },
+      { name: 'Sales.a.aml', text: PROJECT },
+      { name: 'Sales.b.aml', text },
     ]);
     expect(result.success).toBe(true);
     const single = parseAirDMLSafe(text);
     expect(single.warnings).toHaveLength(1);
-    expect(result.warnings).toEqual(single.warnings!.map((w) => `b.aml: ${w}`));
-    expect(result.warnings![0]).toMatch(/^b\.aml: \[\d+:\d+\] /);
+    expect(result.warnings).toEqual(single.warnings!.map((w) => `Sales.b.aml: ${w}`));
+    expect(result.warnings![0]).toMatch(/^Sales\.b\.aml: \[\d+:\d+\] /);
     expect(result.warnings![0].match(/\[\d+:\d+\]/g)).toHaveLength(1);
   });
 
-  it('fails with the file name when a file cannot be tokenized', () => {
-    const result = parseAirDMLFiles([
-      { name: 'a.aml', text: PROJECT },
-      { name: 'bad.aml', text: PROJECT + 'Table t {\n  a int [note: "open\n' },
-    ]);
-    const single = parseAirDMLSafe(PROJECT + 'Table t {\n  a int [note: "open\n');
+  it('fails with the file name when a chosen file cannot be tokenized', () => {
+    const single = parseAirDMLSafe(PROJECT + BROKEN);
     expect(single.success).toBe(false);
+
+    const result = parseAirDMLFiles([
+      { name: 'Sales.a.aml', text: PROJECT },
+      { name: 'Sales.bad.aml', text: PROJECT + BROKEN },
+    ]);
     expect(result.success).toBe(false);
     expect(result.diagram).toBeUndefined();
-    expect(result.error).toBe(`bad.aml: ${single.error}`);
+    expect(result.error).toBe(`Sales.bad.aml: ${single.error}`);
+
+    // Also with one file
+    const one = parseAirDMLFiles([{ name: 'one.aml', text: PROJECT + BROKEN }]);
+    expect(one.error).toBe(`one.aml: ${single.error}`);
   });
 });
 
 describe('parseAirDMLFiles: Lineage', () => {
   it('leaves Lineages that build the same table to lintLineages (LINEAGE_DUPLICATE)', () => {
     const result = parseAirDMLFiles([
-      { name: 'tables.aml', text: PROJECT + CUSTOMERS + ORDERS + MART },
-      { name: 'l1.aml', text: PROJECT + LINEAGE },
-      { name: 'l2.aml', text: PROJECT + LINEAGE },
+      { name: 'Sales.tables.aml', text: PROJECT + CUSTOMERS + ORDERS + MART },
+      { name: 'Sales.l1.aml', text: LINEAGE },
+      { name: 'Sales.l2.aml', text: LINEAGE },
     ]);
     expect(result.success).toBe(true);
     expect(result.warnings).toBeUndefined();
@@ -455,18 +533,18 @@ describe('parseAirDMLFiles: one file', () => {
   for (const [label, text] of texts) {
     it(`gives the same Diagram as parseAirDMLSafe: ${label}`, () => {
       const single = parseAirDMLSafe(text, DIAGRAM_ID);
-      const files = parseAirDMLFiles([{ name: 'one.aml', text }], {
+      const files = parseAirDMLFiles([{ name: 'Sales.aml', text }], {
         diagramId: DIAGRAM_ID,
       });
       expect(single.success).toBe(true);
       expect(files.success).toBe(true);
       expect(shape(files.diagram)).toEqual(shape(single.diagram));
-      expect(files.warnings).toEqual(single.warnings?.map((w) => `one.aml: ${w}`));
+      expect(files.warnings).toEqual(single.warnings?.map((w) => `Sales.aml: ${w}`));
     });
   }
 
   it('generates the Diagram id as parseAirDMLSafe does', () => {
-    const result = parseAirDMLFiles([{ name: 'one.aml', text: PROJECT }]);
+    const result = parseAirDMLFiles([{ name: 'Sales.aml', text: PROJECT }]);
     expect(result.diagram!.id).toMatch(/^diagram-\d+$/);
   });
 });
@@ -487,10 +565,10 @@ describe('SPECIFICATION.md 2.7: the example', () => {
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
     expect(files.map((f) => f.name)).toEqual([
-      'customers.aml',
-      'orders.aml',
-      'mart.aml',
-      'lineage.aml',
+      'sales.customers.aml',
+      'sales.orders.aml',
+      'sales.mart.aml',
+      'sales.lineage.aml',
     ]);
   });
 
@@ -499,6 +577,7 @@ describe('SPECIFICATION.md 2.7: the example', () => {
     expect(result.success).toBe(true);
     expect(result.warnings).toBeUndefined();
     const diagram = result.diagram!;
+    expect(diagram.project).toBe('sales');
     expect(diagram.tables.map((t) => t.name)).toEqual([
       'customers',
       'orders',

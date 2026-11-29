@@ -96,12 +96,13 @@ assert.equal(
 );
 console.log('  ✓ Lineage の解析・書き出し・検査');
 
-// 複数のファイル（T-006）: Project の名前で合わせ、別のファイルの表を指す
+// 複数のファイル（T-006）: ファイル名の接頭辞で選んで合わせ、別のファイルの表を指す
 const files = airDml.parseAirDMLFiles([
-  { name: 'a.aml', text: 'Project "P" {}\\nTable a {\\n  id int [pk]\\n}' },
-  { name: 'b.aml', text: 'Project "P" {}\\nTable b {\\n  a_id int\\n}\\nRef: b.a_id > a.id' },
+  { name: 'p.a.aml', text: 'Project "p" {}\\nTable a {\\n  id int [pk]\\n}' },
+  { name: 'p.b.aml', text: 'Table b {\\n  a_id int\\n}\\nRef: b.a_id > a.id' },
 ]);
 assert.equal(files.success, true, 'parseAirDMLFiles が失敗しました');
+assert.equal(files.diagram.project, 'p');
 assert.deepEqual(files.diagram.tables.map((t) => t.name), ['a', 'b']);
 assert.equal(files.diagram.tables[1].columns[0].fk, true);
 assert.equal(files.warnings, undefined);

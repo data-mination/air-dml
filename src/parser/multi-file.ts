@@ -1,8 +1,9 @@
 /**
  * Read several AIR-DML files as one model (T-006)
  *
- * Files whose `Project` has the same name are combined into one Diagram.
- * No syntax is added: each file is parsed with the same rules as
+ * Files are chosen by the prefix of the file name (the part of the file name
+ * before its first `.`), so they can be chosen before they are read. No syntax
+ * is added: each chosen file is parsed with the same rules as
  * parseAirDMLSafe, the syntax trees are combined, and then the combined tree
  * is turned into a Diagram once, so that `Ref`, `Area` and `Lineage` may point
  * to tables written in another file.
@@ -24,12 +25,6 @@ import type {
   ParseResult,
 } from '../types/index.js';
 
-interface ParsedFile {
-  name: string;
-  ast: ProgramNode;
-  warnings: string[];
-}
-
 /** Area attributes compared between files, with the name written in AIR-DML */
 const AREA_SETTING_NAMES: [keyof AreaSettings, string][] = [
   ['posX', 'pos_x'],
@@ -50,138 +45,143 @@ interface MergedArea {
 }
 
 /**
- * Parse several AIR-DML files and combine the files of one `Project` into
- * one Diagram.
+ * The prefix of a file name: the part of the file name (after the last `/` or
+ * `\`) before its first `.`. `shop.core.aml`, `shop.raw.aml` and `shop.aml`
+ * all have the prefix `shop`.
+ */
+function fileNamePrefix(name: string): string {
+  const base = name.slice(
+    Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1
+  );
+  const dot = base.indexOf('.');
+  return dot === -1 ? base : base.slice(0, dot);
+}
+
+/**
+ * Parse several AIR-DML files and combine the files of one prefix into one
+ * Diagram.
  *
  * @param files - files in order (the order of tables, Area members, etc.)
- * @param options - `project`: the Project name to combine; `diagramId`
+ * @param options - `project`: the file name prefix to combine; `diagramId`
  * @returns ParseResult. Warnings, and errors for a file that cannot be read,
  *   start with the file name. Errors for tables of the same name and for
- *   `Project` names list the file names in the message.
+ *   file name prefixes list the file names in the message.
  */
 export function parseAirDMLFiles(
   files: readonly AirDMLFile[],
   options: ParseAirDMLFilesOptions = {}
 ): ParseResult {
-  // Step 1: parse every file. A file that cannot be parsed has no known
-  // Project, so the whole call fails (as parseAirDMLSafe does for one text).
-  const parsed: ParsedFile[] = [];
-  for (const file of files) {
+  // Step 1: choose the files by the prefix of the file name, before reading.
+  const prefixes = files.map((file) => fileNamePrefix(file.name));
+  const prefixList = (): string =>
+    files.map((file, i) => `"${prefixes[i]}"（${file.name}）`).join(', ');
+
+  let prefix: string;
+  if (options.project !== undefined) {
+    prefix = options.project;
+    if (!prefixes.includes(prefix)) {
+      return {
+        success: false,
+        error:
+          files.length === 0
+            ? `接頭辞が "${prefix}" のファイルがありません（ファイルがありません）`
+            : `接頭辞が "${prefix}" のファイルがありません。見つかった接頭辞: ${prefixList()}`,
+      };
+    }
+  } else {
+    const distinct = [...new Set(prefixes)];
+    if (distinct.length === 0) {
+      return { success: false, error: 'ファイルがありません' };
+    }
+    if (distinct.length > 1) {
+      return {
+        success: false,
+        error: `ファイル名の接頭辞が2つ以上あります: ${prefixList()}。合わせる接頭辞を options.project で指定してください`,
+      };
+    }
+    prefix = distinct[0];
+  }
+
+  // Step 2: read the chosen files and combine their syntax trees in file
+  // order. Files of another prefix are not read.
+  const warnings: string[] = [];
+  let merged: ProgramNode | undefined;
+  const projectFiles = new Map<string, string>();
+  const tableFiles = new Map<string, number>();
+  const mergedAreas = new Map<string, MergedArea>();
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    if (prefixes[i] !== prefix) {
+      warnings.push(
+        `${file.name}: 接頭辞 "${prefixes[i]}" が "${prefix}" と違うため、読まずに合わせません`
+      );
+      continue;
+    }
+
+    let ast: ProgramNode;
+    let parseWarnings: string[];
     try {
       const tokens = new Lexer(file.text).tokenize();
-      const { ast, errors } = new Parser(tokens).parse();
-      parsed.push({
-        name: file.name,
-        ast,
-        warnings: errors.map((err) => err.message),
-      });
+      const result = new Parser(tokens).parse();
+      ast = result.ast;
+      parseWarnings = result.errors.map((err) => err.message);
     } catch (error) {
       return {
         success: false,
         error: `${file.name}: ${describeParseFailure(error)}`,
       };
     }
-  }
 
-  // Step 2: decide which Project to combine.
-  const found: { name: string; file: string }[] = [];
-  for (const p of parsed) {
-    if (p.ast.project) {
-      found.push({ name: p.ast.project.name, file: p.name });
-    }
-  }
-  const foundList = (): string =>
-    found.map((f) => `"${f.name}"（${f.file}）`).join(', ');
-
-  let projectName: string;
-  if (options.project !== undefined) {
-    projectName = options.project;
-    if (!found.some((f) => f.name === projectName)) {
-      return {
-        success: false,
-        error:
-          found.length === 0
-            ? `Project "${projectName}" のファイルがありません（Project を持つファイルがありません）`
-            : `Project "${projectName}" のファイルがありません。見つかった Project: ${foundList()}`,
-      };
-    }
-  } else {
-    const names = [...new Set(found.map((f) => f.name))];
-    if (names.length === 0) {
-      return {
-        success: false,
-        error: 'Project を持つファイルがありません',
-      };
-    }
-    if (names.length > 1) {
-      return {
-        success: false,
-        error: `Project の名前が2つ以上あります: ${foundList()}。合わせる名前を options.project で指定してください`,
-      };
-    }
-    projectName = names[0];
-  }
-
-  // Step 3: combine the syntax trees of the chosen files, in file order.
-  const warnings: string[] = [];
-  let merged: ProgramNode | undefined;
-  let projectFiles: Map<string, string> | undefined;
-  const tableFiles = new Map<string, number>();
-  const mergedAreas = new Map<string, MergedArea>();
-
-  for (let i = 0; i < parsed.length; i++) {
-    const file = parsed[i];
-    const project = file.ast.project;
-    if (!project) {
-      warnings.push(`${file.name}: Project が無いため、合わせません`);
-      continue;
-    }
-    if (project.name !== projectName) {
+    const project = ast.project;
+    if (project && project.name !== prefix) {
       warnings.push(
-        `${file.name}: Project "${project.name}" は "${projectName}" と違うため、合わせません`
+        `${file.name}: Project "${project.name}" がファイル名の接頭辞 "${prefix}" と違います（合わせます）`
       );
-      continue;
     }
+    warnings.push(...parseWarnings.map((w) => `${file.name}: ${w}`));
 
-    warnings.push(...file.warnings.map((w) => `${file.name}: ${w}`));
-
-    // Project
-    if (!merged || !projectFiles) {
+    if (!merged) {
       merged = {
         kind: 'Program',
-        range: file.ast.range,
-        project: { ...project, settings: { ...project.settings } },
+        range: ast.range,
         tables: [],
         refs: [],
         areas: [],
         lineages: [],
       };
-      projectFiles = new Map();
-      recordProjectFiles(project, file.name, projectFiles);
-    } else {
-      mergeProject(merged.project!, project, file.name, projectFiles, warnings);
+    }
+
+    // Project: the first file that writes it gives the name.
+    if (project) {
+      if (!merged.project) {
+        merged.project = { ...project, settings: { ...project.settings } };
+        recordProjectFiles(project, file.name, projectFiles);
+      } else {
+        mergeProject(merged.project, project, file.name, projectFiles, warnings);
+      }
     }
 
     // Tables: the same name in two files is an error. Within one file the
     // current behaviour (both are kept) does not change.
-    for (const table of file.ast.tables) {
+    for (const table of ast.tables) {
       const first = tableFiles.get(table.name);
       if (first !== undefined && first !== i) {
         return {
           success: false,
-          error: `同じ名前の表が2つのファイルにあります: ${table.name}（${parsed[first].name}, ${file.name}）`,
+          error: `同じ名前の表が2つのファイルにあります: ${table.name}（${files[first].name}, ${file.name}）`,
         };
       }
       tableFiles.set(table.name, i);
     }
-    merged.tables.push(...file.ast.tables);
+    merged.tables.push(...ast.tables);
 
     // Ref and Lineage are resolved after every table is combined.
-    merged.refs.push(...file.ast.refs);
-    merged.lineages.push(...file.ast.lineages);
+    merged.refs.push(...ast.refs);
+    merged.lineages.push(...ast.lineages);
 
     // Area: an Area of an earlier file with the same name takes this one in.
-    for (const area of file.ast.areas) {
+    for (const area of ast.areas) {
       const earlier = mergedAreas.get(area.name);
       if (earlier && earlier.fileIndex < i) {
         mergeArea(earlier, area, file.name, warnings);
@@ -197,9 +197,21 @@ export function parseAirDMLFiles(
     }
   }
 
-  // Step 4: turn the combined tree into a Diagram, as parseAirDMLSafe does.
+  // At least one file has the prefix (checked in step 1).
+  const program = merged!;
+  if (!program.project) {
+    // No file writes Project: the prefix is the Project name.
+    program.project = {
+      kind: 'Project',
+      range: program.range,
+      name: prefix,
+      settings: {},
+    };
+  }
+
+  // Step 3: turn the combined tree into a Diagram, as parseAirDMLSafe does.
   try {
-    const diagram = transformAstToDiagram(merged!, {
+    const diagram = transformAstToDiagram(program, {
       diagramId: options.diagramId,
     });
     markForeignKeyColumns(diagram);

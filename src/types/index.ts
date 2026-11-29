@@ -365,7 +365,11 @@ export interface ParseResult {
  * One AIR-DML file given to parseAirDMLFiles (T-006)
  */
 export interface AirDMLFile {
-  /** Name shown to the user in errors and warnings (a path is fine) */
+  /**
+   * File name, shown in errors and warnings (a path is fine). Its prefix
+   * (the part after the last `/` or `\` and before the first `.`, e.g. `shop`
+   * for `models/shop.raw.aml`) decides which files are combined.
+   */
   name: string;
 
   /** AIR-DML text of the file */
@@ -377,8 +381,9 @@ export interface AirDMLFile {
  */
 export interface ParseAirDMLFilesOptions {
   /**
-   * Name of the `Project` to combine. When omitted, every file that has a
-   * `Project` must use the same name.
+   * File name prefix to combine: only the files with this prefix are read and
+   * combined (case-sensitive). When omitted, every file must have the same
+   * prefix.
    */
   project?: string;
 
