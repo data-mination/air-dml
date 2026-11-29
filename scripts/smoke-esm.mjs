@@ -35,6 +35,7 @@ const REQUIRED_EXPORTS = [
   'getMergedDataTypes',
   'DATABASE_TYPES',
   'lintLineages',
+  'parseAirDMLFiles',
 ];
 
 for (const name of REQUIRED_EXPORTS) {
@@ -94,6 +95,17 @@ assert.equal(
   1
 );
 console.log('  ✓ Lineage の解析・書き出し・検査');
+
+// 複数のファイル（T-006）: Project の名前で合わせ、別のファイルの表を指す
+const files = airDml.parseAirDMLFiles([
+  { name: 'a.aml', text: 'Project "P" {}\\nTable a {\\n  id int [pk]\\n}' },
+  { name: 'b.aml', text: 'Project "P" {}\\nTable b {\\n  a_id int\\n}\\nRef: b.a_id > a.id' },
+]);
+assert.equal(files.success, true, 'parseAirDMLFiles が失敗しました');
+assert.deepEqual(files.diagram.tables.map((t) => t.name), ['a', 'b']);
+assert.equal(files.diagram.tables[1].columns[0].fk, true);
+assert.equal(files.warnings, undefined);
+console.log('  ✓ parseAirDMLFiles で複数のファイルを合わせる');
 
 // エラークラスが instanceof 判定に使えること
 assert.equal(typeof airDml.ParseError, 'function');

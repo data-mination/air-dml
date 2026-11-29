@@ -59,35 +59,33 @@ export function parseAirDML(
       warnings: warnings.length > 0 ? warnings : undefined,
     };
   } catch (error) {
-    if (error instanceof LexerError) {
-      return {
-        success: false,
-        error: `字句解析エラー: ${error.message}`,
-      };
-    }
-    if (error instanceof ParseError) {
-      return {
-        success: false,
-        error: `構文解析エラー: ${error.message}`,
-      };
-    }
-    if (error instanceof Error) {
-      return {
-        success: false,
-        error: `パースエラー: ${error.message}`,
-      };
-    }
     return {
       success: false,
-      error: '不明なエラーが発生しました',
+      error: describeParseFailure(error),
     };
   }
 }
 
 /**
+ * Message for a failure thrown while parsing (shared with parseAirDMLFiles)
+ */
+export function describeParseFailure(error: unknown): string {
+  if (error instanceof LexerError) {
+    return `字句解析エラー: ${error.message}`;
+  }
+  if (error instanceof ParseError) {
+    return `構文解析エラー: ${error.message}`;
+  }
+  if (error instanceof Error) {
+    return `パースエラー: ${error.message}`;
+  }
+  return '不明なエラーが発生しました';
+}
+
+/**
  * Mark columns as FK based on reference definitions
  */
-function markForeignKeyColumns(diagram: Diagram): void {
+export function markForeignKeyColumns(diagram: Diagram): void {
   for (const ref of diagram.references) {
     const fromTable = diagram.tables.find((t) => t.id === ref.fromTable);
     if (fromTable) {

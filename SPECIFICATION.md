@@ -1,8 +1,8 @@
 # AIR-DML仕様書
 ## AI-Ready Data Modeling Language Specification
 
-**バージョン**: 2.3.0
-**最終更新**: 2026-11-28
+**バージョン**: 2.4.0
+**最終更新**: 2026-11-29
 **対象**: AI、開発者、データアーキテクト
 **提供**: データミネーションパートナーズ
 
@@ -515,6 +515,159 @@ Lineage mart_campaign_daily [alias: "キャンペーン日次成果を作る"] {
 }
 ```
 
+### 2.7 複数のファイル
+
+大きなモデル（表が数十〜数百、`Lineage` も多いもの）は、複数の .aml ファイルに分けて書けます（2.4.0〜）。**`Project` の名前が同じファイルが、1つのモデル**になります。構文は足していません。どのファイルも、これまでの構文のまま、1つのファイルとしても読めます。
+
+複数のファイルは、`parseAirDMLFiles(files, options?)` で読みます。`files` は `{ name, text }` の並びで、並びの順をファイルの順とします（`name` は誤りや警告に出すファイルの名前。パスでもかまいません）。返す形は `parseAirDMLSafe` と同じ `ParseResult` です。
+
+#### 分け方
+
+- 層（Area）の数と名前は、利用者の設計で決まります。RAW・DWH・MART の3層とは限りません。
+- ファイルは、層ごとに分けなくてかまいません。たとえば次のように分けられます。
+  - **業務ドメインごと**: 顧客・受注・商品など
+  - **データの種類ごと**: 取り込んだままのデータ・整えたデータ・集計した表など
+  - **`Lineage` を別のファイルに**: `Lineage` は大きくなりやすいので、表とは別のファイルに置けます。`Lineage` だけのファイルも置けます
+- 同じ名前の Area を、複数のファイルに書けます（1つの Area に合わさります）。
+- どのファイルを合わせるかは、読むツールが決めます（たとえば、フォルダーの中の .aml を名前の順に、など）。この仕様が決めるのは、渡されたファイルの合わせ方だけです。
+
+#### どのファイルを合わせるか
+
+- どのファイルにも、`Project` を書きます。`Lineage` だけのファイルにも書きます。
+- 合わせる `Project` の名前は、`options.project` で指定します。省いたときは、`Project` を持つファイルの名前がすべて同じでなければ誤りです（見つかった名前を並べます）。
+- `Project` が無いファイルと、名前の違うファイルは合わせず、警告にします。
+
+#### 合わせ方
+
+| 要素 | 合わせ方 |
+|---|---|
+| 表 | ファイルの順・ファイルの中の順に並べます。同じ名前の表が2つ以上のファイルにあれば誤りです |
+| Area | 同じ名前の Area は1つに合わせ、表の並びをファイルの順に足します（すでにある表は足しません）。`CommonColumns` も足します（同じ名前の列は、先のものを使います）。属性（`pos_x`・`pos_y`・`width`・`height`・`color`・`database_type`・`labelHorizontal`・`labelVertical`・`Note`）は、先に書いたファイルのものを使い、食い違えば警告にします |
+| Ref | すべてのファイルの表を合わせてから解決します。別のファイルの表を指せます |
+| Lineage | すべてのファイルの表を合わせてから扱います。作られる表・元の表が、別のファイルにあってかまいません。同じ表を作る `Lineage` が2つ以上あれば、1つのファイルのときと同じく、`lintLineages` が `LINEAGE_DUPLICATE` を出します |
+| Project | `database_type`・`Note` は、先に書いたファイルのものを使い、食い違えば警告にします |
+
+合わせた結果は、1つのファイルに書いたときと同じ形の `Diagram` です。`lintLineages` もそのまま使えます。ファイルが1つのときの結果は、`parseAirDMLSafe` と同じです。`exportToAirDML` は、合わせた `Diagram` を1つのテキストとして書き出します（元のファイルごとには戻しません）。
+
+#### 誤りと警告
+
+誤りのときは `success: false` で、`diagram` を返しません。誤りと警告は、どのファイルのものかが分かるよう、ファイルの名前で始まります（どのファイルにも結び付かない誤りを除きます）。
+
+| 種類 | 何を知らせるか |
+|---|---|
+| 誤り | 字句・構文の誤りで読めないファイルがある（`<ファイル名>: 字句解析エラー: [行:列] …`） |
+| 誤り | `options.project` を省いたのに、`Project` の名前が2つ以上ある。`Project` を持つファイルが無い。`options.project` の名前のファイルが無い |
+| 誤り | 同じ名前の表が2つのファイルにある（表の名前と、両方のファイルの名前を出します） |
+| 警告 | `Project` が無いファイル、名前の違うファイルを合わせなかった |
+| 警告 | 同じ名前の Area・`Project` の属性が食い違い、先のファイルのものを使った |
+| 警告 | ファイルの中の解析の警告（`<ファイル名>: [行:列] …`。位置は1回だけ出します） |
+
+#### 例
+
+顧客と受注を業務ドメインごとに分け、集計した表と、その `Lineage` をそれぞれ別のファイルに置く例です。`orders.aml` の `Ref` と `lineage.aml` の `Lineage` は、別のファイルの表を指しています。Area「基幹」は、2つのファイルに書かれ、1つに合わさります（表の並びは `customers`・`orders`）。
+
+**`customers.aml`**（顧客）
+
+```airdml
+Project "Sales Model" {
+  database_type: "PostgreSQL"
+}
+
+Table customers [alias: "顧客"] {
+  id integer [pk, alias: "顧客ID"]
+  name varchar(100) [not null, alias: "顧客名"]
+}
+
+Area "基幹" [color: "#1976D2"] {
+  customers
+
+  CommonColumns: [
+    created_at timestamp [not null, alias: "作成日時"]
+  ]
+}
+```
+
+**`orders.aml`**（受注）
+
+```airdml
+Project "Sales Model" {
+  database_type: "PostgreSQL"
+}
+
+Table orders [alias: "受注"] {
+  id integer [pk, alias: "受注ID"]
+  customer_id integer [not null, alias: "顧客ID"]
+  ordered_at timestamp [not null, alias: "受注日時"]
+  amount_yen bigint [not null, alias: "受注金額（円）"]
+}
+
+Ref: orders.customer_id > customers.id
+
+Area "基幹" {
+  orders
+}
+```
+
+**`mart.aml`**（集計した表）
+
+```airdml
+Project "Sales Model" {
+  database_type: "PostgreSQL"
+}
+
+Table mart_customer_monthly [alias: "顧客の月次売上"] {
+  customer_id integer [pk, alias: "顧客ID"]
+  order_month date [pk, alias: "受注月"]
+  customer_name varchar(100) [alias: "顧客名"]
+  sales_yen bigint [alias: "売上（円）"]
+}
+
+Area "集計" [color: "#9333EA"] {
+  mart_customer_monthly
+}
+```
+
+**`lineage.aml`**（`Lineage` だけ）
+
+```airdml
+Project "Sales Model" {
+  database_type: "PostgreSQL"
+}
+
+Lineage mart_customer_monthly [alias: "顧客の月次売上を作る"] {
+  Note: "1行 = 顧客 × 月。受注を月ごとに束ね、顧客の名前を付ける"
+
+  Process 1 {
+    Join orders, customers [inner, note: "顧客の名前を付ける。受注には必ず顧客がある"] {
+      orders.customer_id = customers.id
+    }
+
+    customer_id   <- orders.customer_id [pk]
+    order_month   <- orders.ordered_at [pk, function, note: "日時を、その月の1日に切り詰める"]
+    customer_name <- customers.name
+    sales_yen     <- orders.amount_yen [aggregate, note: "その月の受注金額の合計"]
+    Note: "受注を顧客 × 月に束ね、顧客の名前を付ける"
+  }
+}
+```
+
+```typescript
+import { parseAirDMLFiles, lintLineages } from 'air-dml';
+
+const result = parseAirDMLFiles([
+  { name: 'customers.aml', text: customersText },
+  { name: 'orders.aml', text: ordersText },
+  { name: 'mart.aml', text: martText },
+  { name: 'lineage.aml', text: lineageText },
+]);
+if (result.success && result.diagram) {
+  console.log(result.diagram.tables.map((t) => t.name));
+  // ['customers', 'orders', 'mart_customer_monthly']
+  console.log(lintLineages(result.diagram));
+  // []
+}
+```
+
 ---
 
 ## 3. 完全な例
@@ -785,6 +938,7 @@ Ref: subscription_deliveries.subscription_id > subscriptions.id
 
 | バージョン | 日付 | 変更内容 |
 |------------|------|----------|
+| 2.4.0 | 2026-11-29 | 複数のファイルを `Project` の名前で1つのモデルにまとめて読む（2.7・`parseAirDMLFiles`） |
 | 2.3.0 | 2026-11-28 | `Lineage` ブロック（表の作られ方）と検査 `lintLineages` を追加 |
 | 2.1.10 | 2026-05-10 | ドキュメント整備・仕様書を現バージョンに同期 |
 | 2.1.9 | 2026-04-25 | `values:` / `default:` カラム属性追加、SAP R/3名前空間対応 |

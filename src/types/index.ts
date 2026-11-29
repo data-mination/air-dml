@@ -360,3 +360,28 @@ export interface ParseResult {
   /** Warning messages */
   warnings?: string[];
 }
+
+/**
+ * One AIR-DML file given to parseAirDMLFiles (T-006)
+ */
+export interface AirDMLFile {
+  /** Name shown to the user in errors and warnings (a path is fine) */
+  name: string;
+
+  /** AIR-DML text of the file */
+  text: string;
+}
+
+/**
+ * Options of parseAirDMLFiles (T-006)
+ */
+export interface ParseAirDMLFilesOptions {
+  /**
+   * Name of the `Project` to combine. When omitted, every file that has a
+   * `Project` must use the same name.
+   */
+  project?: string;
+
+  /** Diagram ID (generated if not provided, as in parseAirDMLSafe) */
+  diagramId?: string;
+}
