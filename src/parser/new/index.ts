@@ -43,10 +43,9 @@ export function parseAirDML(
     const parser = new Parser(tokens);
     const { ast, errors: parseErrors } = parser.parse();
 
-    // Collect warnings from parse errors that aren't fatal
-    const warnings = parseErrors.map(
-      (err) => `[${err.position.line}:${err.position.column}] ${err.message}`
-    );
+    // Collect warnings from parse errors that aren't fatal.
+    // ParseError's message already starts with "[line:column]", so do not add it again.
+    const warnings = parseErrors.map((err) => err.message);
 
     // Step 3: Transform to Diagram
     const diagram = transformAstToDiagram(ast, options);
